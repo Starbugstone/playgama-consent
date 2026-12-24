@@ -55,6 +55,24 @@ try {
   const log = (text) => page.locator('#log', { hasText: text }).waitFor();
   const frames = () => page.locator('iframe').count();
   await page.evaluate(() => localStorage.setItem('save', 'level 9'));
+  /** Presses "Close" on the stand-in ad. A browser may drop a press on a frame that has only just appeared: then it is pressed
+   *  again, and said so. A press that arrives and does not close the ad is a fault. */
+  const closeAd = async (p) => {
+    const close = p.frameLocator('iframe').getByText('Close');
+    await close.waitFor();
+    const inner = p.frames().find((f) => f.url().startsWith(host));
+    await inner.evaluate(() => {
+      window.presses = 0;
+      window.addEventListener('click', () => window.presses++, true);
+    });
+    for (let tries = 1; ; tries++) {
+      await close.click();
+      if (await p.locator('iframe').waitFor({ state: 'detached', timeout: 1500 }).then(() => true, () => false)) return;
+      const arrived = await inner.evaluate(() => window.presses);
+      if (arrived || tries === 3) throw new Error(`The ad did not close: press ${tries}, ${arrived} arrived`);
+      console.log(`    (the browser dropped press ${tries} on "Close")`);
+    }
+  };
   const step = async (name, work) => {
     let timer;
     const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`Stuck: ${name}`)), 20_000); });
@@ -85,7 +103,7 @@ try {
   });
   await step('an ad opens, closes and leaves the page', async () => {
     await press('#break');
-    await frame.getByText('Close').click();
+    await closeAd(page);
     await log('back in the game');
     assert.equal(await frames(), 0);
   });
@@ -95,7 +113,7 @@ try {
     const inner = page.frames().find((f) => f.url().startsWith(host));
     assert.equal(await inner.evaluate(() => { try { return window.parent.localStorage.save; } catch { return 'blocked'; } }), 'blocked');
     assert.equal(await inner.evaluate(() => { try { window.top.location.href = 'about:blank'; return 'moved'; } catch { return 'blocked'; } }), 'blocked');
-    await frame.getByText('Close').click();
+    await closeAd(page);
     await log('back in the game');
   });
   await step('moving on takes the ad off the screen at once', async () => {
@@ -141,7 +159,7 @@ try {
       document.cookie = '__Host-two=1; Path=/; Secure; SameSite=None; Partitioned';
       return document.cookie.match(/__Host-/g)?.length;
     }), 2);
-    await frame.getByText('Close').click();
+    await closeAd(page);
     await log('back in the game');
     const other = await context.newPage();
     await other.goto(address);
@@ -400,7 +418,7 @@ try {
     await later.inside.getByText('Close').waitFor();
     assert.ok(source.includes('request')); // so that the empty lists elsewhere mean something
     assert.equal(await later.inner().evaluate(() => typeof window.__tcfapi), 'undefined'); // nobody is told it is a certified platform
-    await later.inside.getByText('Close').click();
+    await closeAd(later.page);
     await later.log('back in the game');
   });
   own('our window: a changed notice or an old answer is asked again, and gives no ad meanwhile', async ({ tab, held, source }) => {
@@ -421,7 +439,7 @@ try {
     assert.deepEqual(source, []);
     await age(179); // so that it was the age, and nothing else
     await t.press('#break');
-    await t.inside.getByText('Close').click();
+    await closeAd(t.page);
     await t.log('back in the game');
   });
   own('our window: a newer answer in another tab ends an older one that is under way', async ({ tab }) => {

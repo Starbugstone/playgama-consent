@@ -49,7 +49,9 @@ export class StoredPreference {
   /** The id of the yes in force, or null. This is what `BreakFrame` asks for. */
   readonly yes = (): string | null => {
     const { answer } = this;
-    return answer?.choice === 'granted' ? answer.id : null;
+    if (answer?.choice !== 'granted') return null;
+    this.remains = true; // whoever gets this id may put something on the ad host
+    return answer.id;
   };
 
   /** The ad host may still hold something from an earlier yes: call `BreakFrame.forget`, then `cleared`. */
@@ -65,9 +67,9 @@ export class StoredPreference {
   }
 
   /** False when the answer could not be stored, also if the browser said nothing of it. It still counts until the page
-   *  closes, and an older one is removed. */
+   *  closes, and an older yes is removed if the browser allows it. */
   choose(choice: Choice): boolean {
-    this.kept();
+    this.yes(); // looks for something left
     this.remains ||= choice === 'granted';
     return this.keep({ choice, at: this.now(), id: newId(), notice: this.options.notice, leftovers: this.remains });
   }

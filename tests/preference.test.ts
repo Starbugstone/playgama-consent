@@ -198,6 +198,22 @@ describe('storage that fails', () => {
     }
   });
 
+  it('a yes that another notice had written off still has the host cleared once it has been used', () => {
+    for (const [fault, looked] of [[null, true], ['dropping', true], ['dropping', false]] as const) {
+      const { s } = agreed();
+      const newer = make(s, { notice: 2 });
+      expect(newer.leftovers).toBe(true);
+      newer.cleared();
+      const used = make(s); // a tab with the old notice: its yes stands, and may be used
+      if (looked) expect(used.yes()).not.toBeNull();
+      s.fault = fault;
+      used.choose('denied');
+      expect(used.leftovers).toBe(true);
+      s.fault = null;
+      expect(make(s).yes()).toBeNull();
+    }
+  });
+
   it('a page-only yes gives way to a newer answer of another tab', () => {
     let now = 1e12;
     const s = new FakeStorage();
