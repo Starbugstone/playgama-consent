@@ -410,21 +410,48 @@ try {
       assert.deepEqual(source, []);
     });
   }
-  own('our window: on the smallest phone, in French, every purpose, the effect of a no and the way to the list are in view', async ({ tab }) => {
+  own('our window: on every small phone, in French, the purposes, the effect of a no and the way to the list are in view', async ({ tab }) => {
+    const { texts: { fr } } = (await import('../example/notice.js')).notice('1');
+    const wanted = [fr.title, `${fr.recipients} (2)`, ...Object.values(fr.purposes).flatMap((p) => [p.name, p.detail]), fr.needed, fr.refusing];
     const t = await tab('&language=fr');
-    await t.page.setViewportSize({ width: 320, height: 480 });
     await t.press('#yes');
     await t.inside.getByRole('dialog').waitFor();
-    const out = await t.inner().evaluate(() => {
-      const answers = document.querySelector('.consent-choice .answers').getBoundingClientRect();
-      const wanted = [...document.querySelectorAll('.consent-choice :is(h1, a[href^="#"], li strong)'), ...document.querySelectorAll('.consent-choice .text > p')].slice(0, 7);
-      return [
-        ...wanted.filter((e) => e.getBoundingClientRect().bottom > answers.top).map((e) => e.textContent),
-        ...(answers.bottom > innerHeight || document.documentElement.scrollWidth > innerWidth ? ['the answers do not fit'] : []),
-      ];
-    });
-    if (process.env.SHOTS) await t.page.screenshot({ path: `${process.env.SHOTS}/own-small-fr.png` });
-    assert.deepEqual(out, []);
+    for (const [width, height] of [[320, 480], [320, 568], [320, 640], [360, 560], [360, 640], [375, 667], [375, 690], [375, 701], [414, 896]]) {
+      await t.page.setViewportSize({ width, height });
+      const out = await t.inner().evaluate(async ([texts, width]) => {
+        while (innerWidth !== width) await new Promise(requestAnimationFrame);
+        const answers = document.querySelector('.consent-choice .answers').getBoundingClientRect();
+        const all = [...document.querySelectorAll('.consent-choice .text :is(h1, p, a, strong)')];
+        return [
+          ...texts.filter((text) => !(all.find((e) => e.textContent === text)?.getBoundingClientRect().bottom <= answers.top)),
+          ...(answers.bottom > innerHeight || document.documentElement.scrollWidth > innerWidth ? ['the answers do not fit'] : []),
+        ];
+      }, [wanted, width]);
+      if (process.env.SHOTS) await t.page.screenshot({ path: `${process.env.SHOTS}/fr-${width}x${height}.png` });
+      assert.deepEqual(out, [], `${width}x${height}`);
+    }
+  });
+  own('a player who may not see ads loses a consent window still open in another tab, and nothing is kept', async ({ tab, held }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.inside.getByRole('dialog').waitFor();
+    const other = await tab('&who=no');
+    await other.press('#break');
+    await other.log('no ad');
+    await t.log('consent: none');
+    assert.equal(await t.page.locator('iframe').count(), 0);
+    assert.deepEqual(await held(), []);
+  });
+  own('our window: closed before the game heard the no, it does not ask the same question again', async ({ tab, held }) => {
+    const t = await tab();
+    await t.press('#yes');
+    // the game goes away at the very moment of the answer
+    await t.page.evaluate(() => window.addEventListener('message', (e) => e.data.state === 'refused' && e.stopImmediatePropagation(), true));
+    await t.answer('Refuse all');
+    await t.page.close();
+    assert.ok((await held()).includes(KEY));
+    const later = await tab();
+    assert.equal(await later.page.evaluate(() => breaks.confirm()), 'refused');
   });
   own('a player who may no longer see ads loses the ad on screen in another tab too', async ({ tab, held }) => {
     const t = await tab();

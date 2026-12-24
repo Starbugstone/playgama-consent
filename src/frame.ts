@@ -42,7 +42,7 @@ export interface BreakFrameOptions {
   /** Puts the frame on the page at its final size. Moving it later would load it again. For all but `forget`, make the page
    *  behind it inert and give the frame the focus, until the job is over. */
   readonly mount: (frame: HTMLIFrameElement, purpose: Purpose) => void;
-  /** The longest silence: a frame that does not load, a platform that shows nothing, an ad that is asked for and does not
+  /** The longest silence: a frame that does not load, a rule or a platform that says nothing, an ad that is asked for and does not
    *  come, or one that is shown and never draws. */
   readonly patienceMs: number;
 }
@@ -50,12 +50,13 @@ export interface BreakFrameOptions {
 export class BreakFrame implements Breaks {
   consent: Consent = 'none';
   private current: Line | null = null;
+  private readonly address: string;
 
   constructor(private readonly options: BreakFrameOptions) {
-    // the name, not only the origin: ports of one host share their cookies
-    if (new URL(options.url, window.location.href).hostname === window.location.hostname) {
-      throw new Error('The frame needs a host of its own');
-    }
+    this.address = new URL(options.url, window.location.href).href;
+    const { protocol, hostname } = new URL(this.address);
+    // the name, not only the origin: ports of one host share their cookies. A blob: or data: address has no name.
+    if (!/^https?:$/.test(protocol) || hostname === window.location.hostname) throw new Error('The frame needs a host of its own');
   }
 
   confirm(signal?: AbortSignal): Promise<Consent> {
@@ -87,6 +88,8 @@ export class BreakFrame implements Breaks {
     return new Promise((resolve) => {
       const yes = this.options.yes();
       if (yes === null || signal.aborted) return resolve(null);
+      const moment = Promise.resolve(when).then(() => true, () => false);
+      let asked = false;
       let gone: () => void = () => {};
       let shown: Promise<void> | null = null;
       const show = (): Promise<void> => (shown ??= new Promise((done) => {
@@ -97,14 +100,20 @@ export class BreakFrame implements Breaks {
       }));
       const line = this.open('break', yes, signal, (message) => {
         if (message.type === 'hello') {
+          line.wait();
           line.say({ type: 'prepare', yes });
-          void Promise.resolve(when).then(() => {
+          void moment.then((came) => {
+            if (!came) return line.close();
+            asked = true;
             line.wait();
             line.say({ type: 'request' });
-          }, () => line.close());
+          });
         } else if (message.type === 'consent') {
           this.consent = message.state;
-          if (message.state === 'granted') line.say({ type: 'load' }); // says nothing if the yes has ended meanwhile
+          if (message.state === 'granted') {
+            if (!asked) line.stopWaiting(); // ready: the game's own moment may take as long as it likes
+            line.say({ type: 'load' }); // says nothing if the yes has ended meanwhile
+          } else if (!asked) line.wait();
         } else if (message.type === 'ready') {
           line.stopWaiting();
           resolve({ show });
@@ -137,9 +146,9 @@ export class BreakFrame implements Breaks {
   /** One frame at a time: a new job ends the one before. A job done for a `yes` ends as soon as that yes no longer stands. */
   private open(purpose: Purpose, yes: string | null, signal: AbortSignal | undefined, hear: (message: FromHost) => void, closed: () => void): Line {
     this.current?.close();
-    const { url, mount, patienceMs } = this.options;
+    const { mount, patienceMs } = this.options;
     const stands = (): boolean => yes === null || this.options.yes() === yes;
-    return (this.current = new Line(url, (frame) => mount(frame, purpose), patienceMs, stands, signal, hear, closed));
+    return (this.current = new Line(this.address, (frame) => mount(frame, purpose), patienceMs, stands, signal, hear, closed));
   }
 }
 
@@ -151,6 +160,8 @@ class Line {
   private readonly origin: string;
   private greeted = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** A yes can reach its end while an ad is up. */
+  private readonly watch = setInterval(() => this.check(), 1000);
 
   constructor(
     url: string,
@@ -162,7 +173,7 @@ class Line {
     private readonly hear: (message: FromHost) => void,
     private readonly onClose: () => void,
   ) {
-    const address = new URL(url, window.location.href);
+    const address = new URL(url);
     this.origin = address.origin;
     address.hash = this.id;
     window.addEventListener('message', this.listen);
@@ -198,6 +209,7 @@ class Line {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.timer);
+    clearInterval(this.watch);
     window.removeEventListener('message', this.listen);
     window.removeEventListener('storage', this.check);
     this.signal?.removeEventListener('abort', this.close);

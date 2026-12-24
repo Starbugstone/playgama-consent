@@ -107,6 +107,25 @@ describe('our own consent window', () => {
     expect(asked).toHaveBeenCalledTimes(2);
   });
 
+  it('an answer that a shorter limit or another notice has ended stays ended when that is undone', async () => {
+    for (const change of ['limit', 'notice']) {
+      local.clear();
+      now = 1000;
+      asked.mockReset().mockResolvedValueOnce(['store', 'count']).mockReturnValue(new Promise(() => {})); // nobody answers any more
+      await open();
+      now = 1010;
+      const during = new ChoicePlatform({
+        notice: change === 'notice' ? { ...NOTICE, version: '2' } : NOTICE, language: 'en', now: () => now,
+        lastsMs: change === 'limit' ? { granted: 5, refused: 5 } : LASTS,
+      });
+      during.start();
+      await vi.waitFor(() => expect(during.state).toBe('asking'));
+      const after = new ChoicePlatform({ notice: NOTICE, language: 'en', lastsMs: LASTS, now: () => now });
+      after.start();
+      await vi.waitFor(() => expect(after.state).toBe('asking'));
+    }
+  });
+
   it.each([['cleared', []], ['answered with a no', []], ['answered with another yes', ['store', 'count']]])('a yes %s in another tab no longer stands here', async (what, accepted) => {
     const { platform } = await open();
     if (what === 'cleared') local.clear();

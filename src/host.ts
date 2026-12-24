@@ -26,11 +26,16 @@ export interface HostOptions {
 }
 
 /**
- * Names the player's yes for which the platform asked on this host, in its own window, and was told yes. No other grant
- * counts: whatever a platform still remembers from before a no, and wherever it remembers it, is not an answer to a new
- * yes.
+ * Each names the player's yes for which the platform asked on this host, in its own window, and was told yes, or no. No
+ * other grant counts: whatever a platform still remembers from before a no, and wherever it remembers it, is not an answer
+ * to a new yes. A refusal is kept only so that the same question is not asked twice.
  */
 export const GRANTED_KEY = 'playgama-consent-granted';
+export const REFUSED_KEY = 'playgama-consent-refused';
+/** Set for a moment to end the jobs of every tab. */
+export const ENDED_KEY = 'playgama-consent-ended';
+/** How often a job looks whether it still may go on: an answer can reach its end while an ad is up. */
+export const CHECK_MS = 1000;
 
 /** Throws when the source does not document that it can work with the platform's kind of answer. */
 export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptions): void {
@@ -44,19 +49,36 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
   let job: 'confirm' | 'prepare' | 'forget' | null = null;
   /** The player may be offered ads, and nothing is left from another yes. */
   let started = false;
-  const allowed = (): boolean => started && platform.state === 'granted' && grantedFor() === yes;
+  /** For good: whatever is said later, this job does nothing more. */
+  let over = false;
   let wasAllowed = false;
-  /** The game has confirmed that the yes still stands. */
+  /** The game has confirmed, for the grant in force, that the yes still stands. */
   let load = false;
+  let prepared = false;
   let requested = false;
   let sent = false;
   let show: (() => void) | null = null;
+  let watch: ReturnType<typeof setInterval> | undefined;
+  const allowed = (): boolean => started && !over && platform.state === 'granted' && heldFor(GRANTED_KEY) === yes;
+
+  const end = (): void => {
+    if (over) return;
+    over = true;
+    clearInterval(watch);
+    document.documentElement.inert = true; // a press on a window that is about to go answers nothing
+    say({ type: 'none' });
+  };
+  /** `pending` is a pause, as a platform may check its answer again. Anything else that is not a grant ends the job. */
+  const check = (): void => {
+    if (wasAllowed && platform.state !== 'pending' && !allowed()) end();
+  };
 
   const proceed = (): void => {
-    if (job !== 'prepare' || !started || platform.state === 'pending') return;
-    if (!allowed()) return say({ type: 'none' });
+    if (over || job !== 'prepare' || !started || platform.state === 'pending') return;
+    if (!allowed()) return end();
     if (!load) return;
-    source.prepare(allowed);
+    if (!prepared) source.prepare(allowed);
+    prepared = true;
     if (!requested || sent) return;
     sent = true;
     source.request({
@@ -67,31 +89,44 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
       },
       rendered: () => say({ type: 'rendered' }),
       closed: () => say({ type: 'closed' }),
-      none: () => say({ type: 'none' }),
+      none: end,
     });
   };
 
   const begin = async (): Promise<void> => {
     const may = await ask(eligible);
+    if (over) return;
+    if (may === false) store(ENDED_KEY, id);
     // what is left from another yes goes first, so that the platform asks; if it can't go, the player's no still waits
-    const clean = may === false || (may === true && grantedFor() !== yes) ? await wipe() : true;
+    const known = heldFor(GRANTED_KEY) === yes || heldFor(REFUSED_KEY) === yes;
+    const clean = may === false || (may === true && !known) ? await wipe() : true;
+    if (over) return;
     if (may !== true || !clean) {
       say({ type: 'consent', state: 'none' });
-      return say({ type: 'none' });
+      return end();
     }
     started = true;
+    watch = setInterval(check, CHECK_MS);
     platform.onChange = () => {
-      if (platform.state === 'granted' && platform.answered && !wasAllowed) remember(yes);
-      wasAllowed ||= allowed();
-      say({ type: 'consent', state: platform.state === 'granted' && !allowed() ? 'none' : platform.state });
+      if (over) return;
+      const { state, answered } = platform;
+      if (answered && !wasAllowed && (state === 'granted' || state === 'refused')) {
+        store(state === 'granted' ? REFUSED_KEY : GRANTED_KEY, null);
+        store(state === 'granted' ? GRANTED_KEY : REFUSED_KEY, yes);
+      }
+      const may = allowed();
+      wasAllowed ||= may;
+      load &&= may;
+      say({ type: 'consent', state: state === 'granted' && !may ? 'none' : state });
+      check();
       proceed();
     };
     platform.start();
   };
 
-  // another tab has cleared this host, or holds a newer answer
-  window.addEventListener('storage', () => {
-    if (wasAllowed && !allowed()) say({ type: 'none' });
+  window.addEventListener('storage', ({ key, newValue }) => {
+    if (key === ENDED_KEY && newValue !== null && job && job !== 'forget') end();
+    else check(); // another tab has cleared this host, or holds a newer answer
   });
 
   window.addEventListener('message', (e: MessageEvent<unknown>) => {
@@ -106,7 +141,7 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
       yes = message.yes;
       void begin();
     } else if (message.type === 'load' && job === 'prepare') {
-      load = true;
+      load = allowed();
       proceed();
     } else if (message.type === 'request' && job === 'prepare') {
       requested = true;
@@ -119,7 +154,7 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
       } catch {
         /* no ad */
       }
-      say({ type: 'none' });
+      end();
     }
   });
   say({ type: 'hello' });
@@ -133,17 +168,18 @@ async function ask(rule: HostOptions['eligible']): Promise<boolean | null> {
   }
 }
 
-function grantedFor(): string | null {
+function heldFor(key: string): string | null {
   try {
-    return window.localStorage.getItem(GRANTED_KEY);
+    return window.localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function remember(yes: string): void {
+function store(key: string, value: string | null): void {
   try {
-    window.localStorage.setItem(GRANTED_KEY, yes);
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
   } catch {
     /* blocked or full: then no grant counts */
   }

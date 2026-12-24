@@ -74,6 +74,7 @@ export class ChoicePlatform implements ConsentPlatform {
     const digest = await noticeDigest(notice);
     const old = this.read(digest);
     if (old) return this.become(old.choice, old);
+    this.drop();
     this.become('asking', null);
     const accepted = await askInWindow(notice, language);
     const choice = notice.purposes.every((id) => accepted.includes(id)) ? 'granted' : 'refused';
@@ -113,6 +114,15 @@ export class ChoicePlatform implements ConsentPlatform {
     if (choice !== meant) return null;
     const record: ChoiceRecord = { choice: meant, accepted: known, at, until, version: notice.version, digest, language, release };
     return this.stands(record) ? record : null;
+  }
+
+  /** One that no longer counts goes at once, so that no later change of the limits or the notice brings it back. */
+  private drop(): void {
+    try {
+      window.localStorage.removeItem(CHOICE_KEY);
+    } catch {
+      /* blocked: nothing is held */
+    }
   }
 
   /** In time and, for a yes, still what this browser holds: another tab may have cleared it, or have a newer answer. */

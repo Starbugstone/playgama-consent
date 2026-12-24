@@ -20,6 +20,11 @@ try {
   if (strange.length) throw new Error(`Not for the release: ${strange}`);
   const { dependencies, scripts, version, exports } = JSON.parse(readFileSync(`${root}package.json`, 'utf8'));
   if (dependencies || ['install', 'preinstall', 'postinstall', 'prepare'].some((s) => scripts[s])) throw new Error('A release has no dependencies and runs nothing on install');
+  const file = (name, kind) => `./dist/${name}.${kind}`;
+  const meant = Object.fromEntries(['index', 'host', 'choice', 'pretend'].map((name) => [name === 'index' ? '.' : `./${name}`, { types: file(name, 'd.ts'), default: file(name, 'js') }]));
+  if (JSON.stringify(exports) !== JSON.stringify(meant)) throw new Error('package.json exports something else than it should');
+  const missing = Object.values(meant).flatMap((e) => Object.values(e)).filter((f) => !first.files.includes(f.slice(2)));
+  if (missing.length) throw new Error(`Not in the release: ${missing}`);
   // as a game would: unpacked, and imported by name
   const installed = join(temporary, 'node_modules', 'playgama-consent');
   mkdirSync(installed, { recursive: true });

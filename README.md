@@ -66,10 +66,13 @@ Good to know:
 - `yes` returns an id that differs for every yes. The ad host counts a grant only if the platform's window asked for that
   same id there, and clears itself first. If it can't clear itself, there is no question and no ad until it can. A no followed by a new yes is therefore always asked in full, even from another tab or after a failed
   `forget`.
-- The host contacts the ad service only after your game has confirmed that its yes still stands.
+- The host contacts the ad service only after your game has confirmed that its yes still stands. Both sides look again every
+  second, so a yes or a consent that reaches its end takes the ad off the screen.
+- A job that has lost its permission is over for good. Only a platform that checks its answer again (`pending`) is waited for.
 - `request({ signal, when })` checks consent and loads the SDK first, and asks for the ad once `when` resolves.
-- `patienceMs` is the longest silence: a frame that does not load, a platform that shows nothing, an ad that is asked for and
-  does not come, or one that is shown and never draws.
+- `patienceMs` is the longest silence: a frame that does not load, an `eligible` rule or a platform that says nothing, an ad that
+  is asked for and does not come, or one that is shown and never draws. Once consent is confirmed, `when` may take as long as
+  it likes.
 - A no in another tab ends the job here at once, an ad on screen included, as long as the choice is in `localStorage`.
 - While a consent window or an ad is up, make the page behind it `inert` and give the frame the focus, so that a keyboard
   can't reach the game underneath. `example/game.js` shows one way.
@@ -102,7 +105,7 @@ serveFrame({
 
 - **`eligible` is required and has no default.** It is where your approved policy on age goes. Anything but `true` means that
   nobody is asked, nothing is loaded and there is no ad; `false` also clears what the host holds and ends
-  what other tabs are doing. The rule runs once per job, so abort a job yourself if your answer changes meanwhile, and
+  what other tabs are doing, an open consent window included. The rule runs once per job, so abort a job yourself if your answer changes meanwhile, and
   when "unknown" should end an earlier one. It has to answer within `patienceMs`. This package doesn't decide who your game is for, and doesn't check anyone's age: a player's own word about
   it proves nothing.
 - **`playgama` is required.** Playgama is not on the IAB vendor list (version 190, 2026-12-17), so a consent string can't
@@ -116,7 +119,7 @@ serveFrame({
 - **Playgama** needs the host registered in its dashboard and the host's own `/ads.txt`. Keep banner refresh and automatic
   interstitials off.
 
-The host needs a name of its own; another port is not enough, because ports share cookies. It stays part of its parent domain, so
+The host needs a name of its own, over `http` or `https`; another port is not enough, because ports share cookies. It stays part of its parent domain, so
 an ad could still read and set cookies of that whole domain. Keep saves and logins out of such cookies. Only a separate
 domain name avoids it altogether.
 
@@ -145,9 +148,10 @@ is complete and correct is for you to check, with a lawyer if need be.
   belong to a double tap in the game.
 - **The record** is stored on the ad host under `playgama-consent-choice`: the answer, the purposes, when it was given and when
   it ends, the notice's version and SHA-256, the language and this package's version. If it can't be stored, there is no
-  consent. A record that isn't exactly as this package writes it is ignored, and one replaced in another tab stops counting. `platform.record`
-  returns the answer in force.
-- **It ends** after `lastsMs`, also while the page is open. A longer `lastsMs` later doesn't bring it back. It also ends when anything in the notice changes, in any language.
+  consent. A record that isn't exactly as this package writes it is ignored, and one replaced in another tab stops counting.
+  `platform.record` returns the answer in force.
+- **It ends** after `lastsMs`, also while the page is open. A longer `lastsMs` later doesn't bring it back. It
+  also ends when anything in the notice changes, in any language, and changing it back doesn't restore it.
 - **To withdraw**, the player says no in the game, and `forget` clears the ad host, this record included. A new yes is asked in
   full.
 - **As proof** it has limits. The record sits in the player's browser, where they can change it, and it is gone after a

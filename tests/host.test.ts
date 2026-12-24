@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GRANTED_KEY, PlaygamaSource, TcfPlatform, serveFrame, type ConsentPlatform, type HostOptions } from '../src/host';
+import { CHECK_MS, ENDED_KEY, GRANTED_KEY, PlaygamaSource, REFUSED_KEY, TcfPlatform, serveFrame, type ConsentPlatform, type HostOptions } from '../src/host';
 import type { AdEvents } from '../src/playgama';
 import type { Consent } from '../src/protocol';
 import { hostPage, memory, settle } from './world';
@@ -68,9 +68,9 @@ describe('the ad host', () => {
     h.hear({ type: 'prepare', yes: 'a' });
     h.hear({ type: 'request' });
     await settle();
-    h.hear({ type: 'load' });
     h.platform.say('pending');
     h.platform.say(state);
+    h.hear({ type: 'load' });
     expect(h.source.prepared + h.source.asked.length).toBe(0);
     expect(h.heard()).toEqual(['hello', 'pending', state, 'none']);
   });
@@ -202,6 +202,92 @@ describe('the ad host', () => {
     h.local.clear();
     h.otherTab();
     expect(h.heard().at(-1)).toBe('none');
+  });
+
+  it('a platform that checks its answer again needs a new word from the game, and the SDK is prepared once', async () => {
+    const h = serve(agreed());
+    h.hear({ type: 'prepare', yes: 'a' });
+    await settle();
+    h.platform.say('granted');
+    h.hear({ type: 'load' });
+    expect(h.source.prepared).toBe(1);
+    h.platform.say('pending');
+    h.hear({ type: 'load' }); // late, for the grant before
+    h.hear({ type: 'request' });
+    h.platform.say('granted');
+    expect(h.source.asked).toHaveLength(0);
+    h.hear({ type: 'load' });
+    expect([h.source.prepared, h.source.asked.length]).toEqual([1, 1]);
+    expect(h.heard()).toEqual(['hello', 'granted', 'pending', 'granted']);
+  });
+
+  it.each<Consent>(['refused', 'none', 'asking'])('a job that hears %s is over, whatever the platform says next', async (state) => {
+    const h = serve(agreed());
+    h.hear({ type: 'prepare', yes: 'a' });
+    await settle();
+    h.platform.say('granted');
+    h.platform.say(state);
+    h.platform.say('granted', true);
+    h.hear({ type: 'load' });
+    h.hear({ type: 'request' });
+    expect(h.source.prepared + h.source.asked.length).toBe(0);
+    expect(h.heard()).toEqual(['hello', 'granted', state, 'none']);
+  });
+
+  it('a grant that reaches its end while an ad waits or shows ends the job by itself', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = await ready();
+      vi.advanceTimersByTime(CHECK_MS * 5);
+      expect(h.heard().at(-1)).toBe('ready');
+      h.platform.state = 'none'; // it says so when asked, and tells nobody
+      vi.advanceTimersByTime(CHECK_MS);
+      expect(h.heard().at(-1)).toBe('none');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a rule that says no ends a window still open in another tab, and its late answer is not kept', async () => {
+    const h = serve();
+    h.hear({ type: 'confirm', yes: 'a' });
+    await settle();
+    h.platform.say('asking');
+    h.otherTab(ENDED_KEY, 'other');
+    h.platform.say('granted', true);
+    expect(h.heard()).toEqual(['hello', 'asking', 'none']);
+    expect(h.local.data.size).toBe(0);
+  });
+
+  it('tells the other tabs when the rule says no', async () => {
+    const h = serve(memory(), undefined, () => false);
+    const set = vi.spyOn(h.local, 'setItem');
+    h.hear({ type: 'confirm', yes: 'a' });
+    await settle();
+    expect(set.mock.calls).toEqual([[ENDED_KEY, 'job']]);
+    expect(h.local.data.size).toBe(0);
+  });
+
+  it('a no in the window is kept for the same yes, counts for nothing else, and goes with a new yes', async () => {
+    const h = serve();
+    h.hear({ type: 'confirm', yes: 'a' });
+    await settle();
+    h.platform.say('refused', true);
+    h.local.setItem('platform', 'refused');
+    expect(h.local.getItem(REFUSED_KEY)).toBe('a');
+
+    const same = serve(h.local);
+    same.hear({ type: 'prepare', yes: 'a' });
+    await settle();
+    expect(h.local.getItem('platform')).toBe('refused');
+    same.platform.say('granted'); // out of nowhere
+    expect(same.heard()).toEqual(['hello', 'none', 'none']);
+
+    const next = serve(h.local);
+    next.hear({ type: 'confirm', yes: 'b' });
+    await settle();
+    expect(h.local.data.size).toBe(0);
   });
 
   it('what is left from another yes and cannot be cleared stops the job', async () => {

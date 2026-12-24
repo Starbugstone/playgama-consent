@@ -12,10 +12,11 @@ export function memory(): KeyValueStore & { data: Map<string, string>; clear(): 
 }
 
 type Listener = (e: { source: unknown; origin: string; data: unknown }) => void;
+type StorageListener = (e: { key: string | null; newValue: string | null }) => void;
 
-function listeners(): { set: Set<Listener>; storage: Set<() => void>; addEventListener(t: string, fn: Listener): void; removeEventListener(t: string, fn: Listener): void } {
+function listeners(): { set: Set<Listener>; storage: Set<StorageListener>; addEventListener(t: string, fn: Listener): void; removeEventListener(t: string, fn: Listener): void } {
   const set = new Set<Listener>();
-  const storage = new Set<() => void>();
+  const storage = new Set<StorageListener>();
   const of = (type: string): Set<unknown> => (type === 'message' ? set : storage);
   return { set, storage, addEventListener: (type, fn) => void of(type).add(fn), removeEventListener: (type, fn) => void of(type).delete(fn) };
 }
@@ -38,7 +39,7 @@ export function gamePage(): { frames: Frame[]; mount: (frame: HTMLIFrameElement)
     frames,
     listening: () => on.set.size + on.storage.size,
     /** Another tab has stored something. */
-    otherTab: () => [...on.storage].forEach((fn) => fn()),
+    otherTab: () => [...on.storage].forEach((fn) => fn({ key: null, newValue: null })),
     mount: (element) => {
       const frame = element as unknown as { src: string; contentWindow: object; remove(): void };
       const id = new URL(frame.src).hash.slice(1);
@@ -69,7 +70,7 @@ export function hostPage(local = memory(), databases = new Map<string, 'free' | 
   cookies: string[];
   hear(message: ToHost, wrong?: { origin?: string; source?: unknown; id?: string }): void;
   /** Another tab has changed this host's storage. */
-  otherTab(): void;
+  otherTab(key?: string | null, newValue?: string | null): void;
 } {
   const on = listeners();
   const said: FromHost[] = [];
@@ -93,10 +94,10 @@ export function hostPage(local = memory(), databases = new Map<string, 'free' | 
     },
   };
   vi.stubGlobal('window', { ...on, parent, location: { hash: '#job' }, localStorage: local, sessionStorage: memory(), indexedDB });
-  vi.stubGlobal('document', { get cookie() { return 'left=1'; }, set cookie(v: string) { cookies.push(v); } });
+  vi.stubGlobal('document', { documentElement: {}, get cookie() { return 'left=1'; }, set cookie(v: string) { cookies.push(v); } });
   return {
     local, said, cookies,
-    otherTab: () => [...on.storage].forEach((fn) => fn()),
+    otherTab: (key = null, newValue = null) => [...on.storage].forEach((fn) => fn({ key, newValue })),
     hear: (message, wrong = {}) => {
       for (const fn of [...on.set]) fn({ source: wrong.source ?? parent, origin: wrong.origin ?? GAME, data: wrap(wrong.id ?? 'job', message) });
     },
