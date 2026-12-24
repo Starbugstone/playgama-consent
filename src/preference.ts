@@ -62,15 +62,21 @@ export class StoredPreference {
   cleared(): void {
     if (!this.leftovers) return;
     const kept = this.kept();
-    if (kept) this.keep({ ...kept, leftovers: false });
+    if (kept?.choice === 'denied') this.keep({ ...kept, leftovers: false });
+    else {
+      // a yes that has ended goes with its traces, so that a tab with an older notice does not use it
+      this.unstored = kept && { ...kept, leftovers: false };
+      this.remove();
+    }
     this.remains = false;
   }
 
   /** False when the answer could not be stored, also if the browser said nothing of it. It still counts until the page
    *  closes, and an older yes is removed if the browser allows it. */
   choose(choice: Choice): boolean {
-    this.yes(); // looks for something left
-    this.remains ||= choice === 'granted';
+    // any yes on record, also one that means nothing to this page: another tab may have used it
+    const before = this.stored();
+    this.remains ||= choice === 'granted' || before?.choice === 'granted' || before?.leftovers === true;
     return this.keep({ choice, at: this.now(), id: newId(), notice: this.options.notice, leftovers: this.remains });
   }
 
@@ -93,14 +99,16 @@ export class StoredPreference {
       /* full or blocked */
     }
     // an older yes must not come back after a refusal; an older refusal may stay for a newer one
-    if (kept.choice === 'granted' || this.stored()?.choice !== 'denied') {
-      try {
-        storage.removeItem(key);
-      } catch {
-        /* blocked: nothing can be read back either */
-      }
-    }
+    if (kept.choice === 'granted' || this.stored()?.choice !== 'denied') this.remove();
     return false;
+  }
+
+  private remove(): void {
+    try {
+      this.options.storage?.removeItem(this.options.key);
+    } catch {
+      /* blocked: nothing can be read back either */
+    }
   }
 
   private kept(): Kept | null {

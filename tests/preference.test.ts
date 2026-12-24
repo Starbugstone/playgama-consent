@@ -198,20 +198,64 @@ describe('storage that fails', () => {
     }
   });
 
-  it('a yes that another notice had written off still has the host cleared once it has been used', () => {
-    for (const [fault, looked] of [[null, true], ['dropping', true], ['dropping', false]] as const) {
+  describe('tabs with an older and a newer notice', () => {
+    /** The newer one has cleared the ad host, as the yes means nothing to it. */
+    const cleared = (fault: FakeStorage['fault'] = null) => {
       const { s } = agreed();
       const newer = make(s, { notice: 2 });
       expect(newer.leftovers).toBe(true);
-      newer.cleared();
-      const used = make(s); // a tab with the old notice: its yes stands, and may be used
-      if (looked) expect(used.yes()).not.toBeNull();
       s.fault = fault;
-      used.choose('denied');
-      expect(used.leftovers).toBe(true);
+      newer.cleared();
+      expect(newer.leftovers).toBe(false);
       s.fault = null;
-      expect(make(s).yes()).toBeNull();
+      return { s, newer, older: make(s) };
+    };
+
+    it('a yes whose traces were cleared is over for the older one too', () => {
+      const { s, older } = cleared();
+      expect(older.yes()).toBeNull();
+      expect(older.leftovers).toBe(false);
+      expect(s.items.size).toBe(0);
+    });
+
+    it.each([[null, 'older'], ['dropping', 'older'], [null, 'newer'], ['dropping', 'newer']] as const)('a new yes is cleared after a no: storage %s, in the %s one', (fault, where) => {
+      const tabs = cleared();
+      tabs.older.choose('granted');
+      tabs.s.fault = fault;
+      tabs[where].choose('denied');
+      expect(tabs[where].leftovers).toBe(true);
+      tabs.s.fault = null;
+      expect(make(tabs.s).yes()).toBeNull();
+    });
+
+    it.each(['older', 'newer'] as const)('and so is an old one that the storage would not let go of, in the %s one', (where) => {
+      const tabs = cleared('stuck');
+      expect(tabs.older.yes()).not.toBeNull();
+      tabs[where].choose('denied');
+      expect(tabs[where].leftovers).toBe(true);
+    });
+  });
+
+  it('a no clears after any yes on record, whatever 0.1.0 noted beside it, and although this page had said no before', () => {
+    for (const saidNo of [false, true]) {
+      const { s } = agreed();
+      const p = make(s);
+      if (saidNo) {
+        s.fault = 'full';
+        p.choose('denied');
+        p.cleared();
+        s.fault = null;
+      }
+      s.setItem('k', JSON.stringify({ choice: 'granted', at: 1, id: 'old', notice: 1, leftovers: false }));
+      p.choose('denied');
+      expect(p.leftovers).toBe(true);
     }
+  });
+
+  it('a no without any yes before it has nothing to clear', () => {
+    const s = new FakeStorage();
+    for (let i = 0; i < 3; i++) make(s).choose('denied');
+    expect(make(s).leftovers).toBe(false);
   });
 
   it('a page-only yes gives way to a newer answer of another tab', () => {
