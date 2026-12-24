@@ -369,6 +369,20 @@ describe('the ad host', () => {
     expect(h.heard()).toEqual(['hello', 'none']);
   });
 
+  it('a storage that ignores the clearing is not said to be cleared, and no new question is built on it', async () => {
+    const stuck = memory();
+    stuck.setItem('sdk', '1');
+    stuck.clear = () => {};
+    const h = serve(stuck);
+    h.hear({ type: 'forget' });
+    await settle();
+    expect(h.heard()).toEqual(['hello', 'none']);
+    const next = serve(stuck);
+    next.hear({ type: 'confirm', yes: 'b' });
+    await settle();
+    expect(next.platform.starts).toBe(0);
+  });
+
   it('forgets everything on its own host, and starts nothing for it', async () => {
     const databases = new Map<string, 'free' | 'blocked'>();
     const h = serve(memory(), databases);

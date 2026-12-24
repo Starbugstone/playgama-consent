@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { StoredPreference, type KeyValueStore } from '../src/preference';
+import { FakeStorage } from './fake-storage';
 import { memory } from './world';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -100,5 +101,64 @@ describe('the preference', () => {
     p.cleared(); // too late: another yes is in force
     p.choose('denied');
     expect(p.leftovers).toBe(true);
+  });
+});
+
+// The cases Tumbleworks found around v0.1.0 (its tests/breaks/choice.test.ts), asked of the package itself.
+describe('storage that fails', () => {
+  const agreed = () => {
+    const s = new FakeStorage();
+    const p = make(s);
+    p.choose('granted');
+    return { s, p, before: p.yes() };
+  };
+
+  it.each(['full', 'dropping', 'blocked'] as const)('says so when an answer is not kept: %s', (fault) => {
+    for (const choice of ['granted', 'denied'] as const) {
+      const s = new FakeStorage();
+      s.fault = fault;
+      expect(make(s).choose(choice)).toBe(false);
+      s.fault = null;
+      expect(make(s).answer).toBeNull();
+    }
+  });
+
+  it.each(['full', 'dropping'] as const)('a refusal that is not kept ends the older yes, here, in other tabs and on later visits: %s', (fault) => {
+    const { s, p } = agreed();
+    const other = make(s);
+    s.fault = fault;
+    expect(p.choose('denied')).toBe(false);
+    expect(p.answer?.choice).toBe('denied');
+    expect(p.leftovers, 'the ad host still has to be cleared').toBe(true);
+    expect(other.yes()).toBeNull();
+    s.fault = null;
+    expect(make(s).yes()).toBeNull();
+    expect(p.yes(), 'nor does it come back when the browser recovers').toBeNull();
+  });
+
+  it('a browser that neither writes nor removes still hears the refusal on this page', () => {
+    const { s, p } = agreed();
+    s.setItem = s.removeItem = () => {};
+    expect(p.choose('denied')).toBe(false);
+    expect([p.yes(), p.leftovers]).toEqual([null, true]);
+  });
+
+  it('a yes that is not kept is never taken for the one before it', () => {
+    const { s, p, before } = agreed();
+    s.fault = 'dropping';
+    expect(p.choose('granted')).toBe(false);
+    expect(p.yes()).not.toBe(before);
+    expect(make(s).yes()).toBeNull();
+  });
+
+  it.each(['full', 'dropping'] as const)('a refusal already kept survives when the note that the host is clear is not: %s', (fault) => {
+    const { s, p } = agreed();
+    p.choose('denied');
+    s.fault = fault;
+    p.cleared();
+    expect(p.leftovers).toBe(false);
+    s.fault = null;
+    expect(make(s).answer?.choice).toBe('denied');
+    expect(make(s).leftovers, 'cleared once more, to be sure').toBe(true);
   });
 });

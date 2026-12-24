@@ -59,7 +59,8 @@ export class StoredPreference {
     if (kept && this.leftovers) this.keep({ ...kept, leftovers: false });
   }
 
-  /** False when the answer could not be stored. It still counts until the page closes. */
+  /** False when the answer could not be stored, also if the browser said nothing of it. It still counts until the page
+   *  closes, and an older one is removed. */
   choose(choice: Choice): boolean {
     const leftovers = choice === 'granted' || this.kept()?.leftovers === true;
     return this.keep({ choice, at: this.now(), id: newId(), notice: this.options.notice, leftovers });
@@ -73,19 +74,25 @@ export class StoredPreference {
     const { storage, key } = this.options;
     this.unstored = kept;
     if (!storage) return false;
+    const text = JSON.stringify(kept);
     try {
-      storage.setItem(key, JSON.stringify(kept));
-      this.unstored = null;
-      return true;
+      storage.setItem(key, text);
+      if (storage.getItem(key) === text) { // a browser may drop a write and say nothing
+        this.unstored = null;
+        return true;
+      }
     } catch {
-      // full: an older yes must not come back after a refusal
+      /* full or blocked */
+    }
+    // an older yes must not come back after a refusal; the same answer, with an older note about leftovers, may stay
+    if (this.stored()?.id !== kept.id) {
       try {
         storage.removeItem(key);
       } catch {
         /* blocked: nothing can be read back either */
       }
-      return false;
     }
+    return false;
   }
 
   private kept(): Kept | null {

@@ -55,7 +55,13 @@ try {
   const log = (text) => page.locator('#log', { hasText: text }).waitFor();
   const frames = () => page.locator('iframe').count();
   await page.evaluate(() => localStorage.setItem('save', 'level 9'));
-  const step = async (name, work) => { await work(); console.log(`ok  ${name}`); };
+  const step = async (name, work) => {
+    let timer;
+    const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`Stuck: ${name}`)), 20_000); });
+    await Promise.race([work(), late]);
+    clearTimeout(timer);
+    console.log(`ok  ${name}`);
+  };
 
   await step('a no contacts nobody, not even the ad host', async () => {
     await press('#break');
@@ -179,6 +185,37 @@ try {
       return got;
     };
     assert.deepEqual(await Promise.all([knock(game), knock(stranger)]), ['answered', 'silent']);
+  });
+  await step('the in-page stand-ins do not rely on a storage that drops what they write, or keeps what they remove', async () => {
+    const run = page.evaluate(async () => {
+      const { PretendBreaks } = await import('/dist/pretend.js');
+      const items = new Map();
+      const storage = { fault: null, getItem: (k) => items.get(k) ?? null, setItem(k, v) { if (this.fault !== 'dropping') items.set(k, v); }, removeItem(k) { if (this.fault !== 'stuck') items.delete(k); } };
+      const breaks = new PretendBreaks({
+        yes: () => 'a', storage, key: 'pretend', outcome: 'fill',
+        words: { consent: 'Pretend consent', refuse: 'Refuse', accept: 'Accept', break: 'Pretend ad', close: 'Close' },
+      });
+      const signal = new AbortController().signal;
+      storage.fault = 'dropping';
+      const dropped = await breaks.confirm();
+      storage.fault = null;
+      const kept = await breaks.confirm();
+      const waiting = breaks.request({ signal });
+      items.clear(); // another tab, while it waits
+      const gone = [await waiting, breaks.consent];
+      items.set('pretend', 'a granted');
+      const ad = await breaks.request({ signal });
+      items.clear(); // and once it is ready
+      await ad.show();
+      const shown = [document.querySelectorAll('#pretend-break').length, breaks.consent];
+      items.set('pretend', 'a granted');
+      storage.fault = 'stuck';
+      const stuck = await breaks.forget();
+      storage.fault = null;
+      return [dropped, kept, gone, shown, stuck, await breaks.forget()];
+    });
+    for (let i = 0; i < 2; i++) await page.locator('#pretend-consent').getByText('Accept').click();
+    assert.deepEqual(await run, ['none', 'granted', [null, 'none'], [0, 'none'], false, true]);
   });
   await step('the in-page stand-ins ask, show and forget', async () => {
     const run = page.evaluate(async () => {
@@ -388,6 +425,21 @@ try {
     await t.press('#yes'); // and a new yes is asked in full
     await t.answer('Accept all');
     await t.log('consent: granted');
+  });
+  own('a no that the browser silently fails to write still ends the older yes, on later visits too', async ({ tab, held, source }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.answer('Accept all');
+    await t.log('consent: granted');
+    await t.page.evaluate(() => { Storage.prototype.setItem = () => {}; });
+    await t.press('#no');
+    await t.log('no ads');
+    assert.deepEqual(await held(), []);
+    const later = await tab();
+    assert.equal(await later.page.evaluate(() => preference.yes()), null);
+    await later.press('#break');
+    await later.log('no ad');
+    assert.deepEqual(source, []);
   });
   own('our window: without storage there is no yes', async ({ player, tab }) => {
     await player.addInitScript((origin) => {

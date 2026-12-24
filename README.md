@@ -17,13 +17,10 @@ appear, the wording and the buttons stay in your game.
 
 ## Install
 
-This page describes 0.2.0, which is not released yet. The games use 0.1.0, which has no own window and no rule for who may
-see ads.
-
 Each release has a packed file. Your lock file pins its hash, and no Git, token or registry account is needed.
 
 ```sh
-npm install --save-exact https://github.com/Starbugstone/playgama-consent/releases/download/v0.1.0/playgama-consent-0.1.0.tgz
+npm install --save-exact https://github.com/Starbugstone/playgama-consent/releases/download/v0.2.0/playgama-consent-0.2.0.tgz
 ```
 
 | Import | Runs on | Holds |
@@ -52,7 +49,8 @@ const breaks = new BreakFrame({
 });
 ```
 
-1. **The player answers your question.** Call `preference.choose('granted')` or `choose('denied')`.
+1. **The player answers your question.** Call `preference.choose('granted')` or `choose('denied')`. `false` means
+   that the browser didn't keep the answer: it counts until the page closes, and an older yes is removed.
 2. **After a yes**, `await breaks.confirm()`. The platform's window opens in the frame if it has to ask. When it returns
    `'refused'`, record that as a no in your game too.
 3. **At a break**, `const ad = await breaks.request({ signal })`, then `await ad?.show()`. `null` means no ad, whatever the

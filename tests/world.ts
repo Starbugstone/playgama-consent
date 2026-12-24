@@ -6,9 +6,9 @@ import { unwrap, wrap, type FromHost, type ToHost } from '../src/protocol';
 export const GAME = 'https://game.example';
 export const HOST = 'https://breaks.game.example';
 
-export function memory(): KeyValueStore & { data: Map<string, string>; clear(): void } {
+export function memory(): KeyValueStore & { data: Map<string, string>; clear(): void; readonly length: number } {
   const data = new Map<string, string>();
-  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k), clear: () => data.clear() };
+  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k), clear: () => data.clear(), get length() { return data.size; } };
 }
 
 type Listener = (e: { source: unknown; origin: string; data: unknown }) => void;

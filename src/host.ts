@@ -218,6 +218,7 @@ async function wipe(): Promise<boolean> {
   try {
     window.localStorage.clear();
     window.sessionStorage.clear();
+    if (window.localStorage.length || window.sessionStorage.length) return false;
     for (const pair of document.cookie.split(';')) {
       const name = pair.split('=')[0]!.trim();
       if (!name) continue;
