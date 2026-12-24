@@ -25,38 +25,39 @@ export const notice = {
   texts: {
     en: {
       title: 'Ads between levels: Playgama',
-      intro: 'To show you an ad now and then, we work with Playgama. It would use this device for:',
+      intro: 'To show you an ad now and then, we work with Playgama. If you accept, Playgama will use your device to:',
       purposes: {
         device: { name: 'Store and read data', detail: UNKNOWN }, // Playgama hasn't said what its SDK stores
-        ads: { name: 'Choose and deliver an ad', detail: 'It uses your IP address, the country and city it points to, your browser and the page you are on.' },
-        measure: { name: 'Count ads', detail: 'It records that an ad was shown or pressed.' },
+        ads: { name: 'Choose and deliver an ad', detail: 'Playgama uses your IP address, the country and city it points to, your browser, your type of device and the page you are on.' },
+        measure: { name: 'Count ads', detail: 'Playgama records that an ad was shown or clicked.' },
       },
-      needed: 'An ad needs all three. If you leave one out, you see no ads.',
-      refusing: 'If you refuse, you see no ads and the game stays the same.',
+      needed: 'An ad needs your permission for all three. If you refuse one, you will see no ads.',
+      refusing: 'If you refuse, you will see no ads, and the game stays the same.',
       withdrawing: 'You can change your mind at any time in the game’s settings.',
       // Which of those further purposes hold, on what legal ground, and how to object to the last. What the SDK stores and for how long (90 days is documented for another product, `_pgid` in Prebid), how long Playgama keeps
       // the rest, and the safeguards for the United Arab Emirates and the United States. Then: "Next, a window by Stape asks about
-      // the companies on the IAB list. Stape logs that answer for three years, with your country and this page's domain."
+      // the companies on the IAB list. Stape logs that answer for three years, with your country and this page's domain.
+      // If you change your mind in the game, we don't tell Stape, and the number needed to find that entry again is deleted."
       data: UNKNOWN,
-      rights: 'You can ask to see, correct or delete your data, and complain to your data protection authority. How to reach us:',
+      rights: 'You can ask to see, correct or delete your data, and complain to your data protection authority. Privacy policy and contact:',
       recipients: 'Who gets data',
       refuse: 'Refuse all', accept: 'Accept all', choose: 'Choose by purpose', save: 'Save my choice',
     },
     fr: {
       title: 'Publicités entre les niveaux : Playgama',
-      intro: 'Pour vous montrer une publicité de temps en temps, nous travaillons avec Playgama. Cette société utiliserait cet appareil pour :',
+      intro: 'Pour vous afficher une publicité de temps en temps, nous faisons appel à Playgama. Si vous acceptez, Playgama utilisera votre appareil pour :',
       purposes: {
         device: { name: 'Enregistrer et lire des données', detail: UNKNOWN }, // as in English
-        ads: { name: 'Choisir et afficher une publicité', detail: 'Elle utilise votre adresse IP, le pays et la ville qu’elle indique, votre navigateur et la page où vous êtes.' },
-        measure: { name: 'Compter les publicités', detail: 'Elle note qu’une publicité a été affichée ou touchée.' },
+        ads: { name: 'Choisir et afficher une publicité', detail: 'Playgama utilise votre adresse IP, le pays et la ville correspondants, votre navigateur, votre type d’appareil et la page où vous êtes.' },
+        measure: { name: 'Compter les publicités', detail: 'Playgama enregistre qu’une publicité a été affichée ou cliquée.' },
       },
-      needed: 'Une publicité a besoin des trois. S’il en manque une, vous n’en verrez aucune.',
-      refusing: 'Si vous refusez, vous ne voyez aucune publicité et le jeu reste le même.',
+      needed: 'Pour afficher une publicité, ces trois autorisations sont nécessaires. Si vous en refusez une, vous ne verrez aucune publicité.',
+      refusing: 'Si vous refusez, vous ne verrez aucune publicité et le jeu restera le même.',
       withdrawing: 'Vous pouvez changer d’avis à tout moment dans les réglages du jeu.',
       data: UNKNOWN, // as in English
-      rights: 'Vous pouvez demander à voir, corriger ou effacer vos données, et saisir votre autorité de protection des données. Nous joindre :',
+      rights: 'Vous pouvez demander à voir, corriger ou effacer vos données, et saisir votre autorité de protection des données. Politique de confidentialité et contact :',
       recipients: 'Qui reçoit des données',
-      refuse: 'Tout refuser', accept: 'Tout accepter', choose: 'Choisir par finalité', save: 'Enregistrer mon choix',
+      refuse: 'Tout refuser', accept: 'Tout accepter', choose: 'Personnaliser', save: 'Enregistrer mon choix',
     },
   },
 };
