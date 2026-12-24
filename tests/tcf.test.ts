@@ -53,6 +53,14 @@ describe('the TC string', () => {
     expect(readTcString(core({ tail: `${tail}000001` }))).toBeNull();
   });
 
+  it.each([
+    ['downwards', 1, 9, 2], ['beyond the highest', 1, 850, 901], ['from nobody', 1, 0, 3],
+  ])('refuses a vendor range that goes %s', (_, count, from, to) => {
+    const tail = `${bin(900, 16)}1${bin(count, 12)}1${bin(from, 16)}${bin(to, 16)}${none}${bin(0, 12)}`;
+    expect(readTcString(core({ tail }))).toBeNull();
+    expect(readTcString(`${core()}.IAFQAYAEgAEA`)).toBeNull();
+  });
+
   it("reads the other segments in full, each kind once", () => {
     const [, vendors, publisher] = IAB_EXAMPLE.split('.');
     for (const good of [vendors, publisher, `${vendors}.${publisher}`]) expect(readTcString(`${core()}.${good}`), good).not.toBeNull();
@@ -152,6 +160,10 @@ describe('the platform', () => {
     p.hear(said({ eventStatus: 'useractioncomplete' }));
     await settle();
     expect(p.states).toEqual(['pending', 'asking', 'pending', 'granted']);
+    expect(p.platform.answered).toBe(true);
+    p.hear(said());
+    await settle();
+    expect([p.platform.state, p.platform.answered]).toEqual(['granted', false]); // remembered, not given now
   });
 
   it('a yes ends when the platform reports a problem', async () => {

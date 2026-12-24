@@ -54,15 +54,26 @@ function endOfOther(segment: Bits, kind: number): number {
   return kind === 3 ? 57 + 2 * segment.number(51, 6) : Infinity;
 }
 
-function endOfRanges({ number, length }: Bits, at: number): number {
+/** Infinity when a range is not one: vendor numbers start at 1, go up, and stay within the list's highest. */
+function endOfRanges({ number, length }: Bits, at: number, highest = 0xffff): number {
   let end = at + 12;
-  for (let left = number(at, 12); left > 0 && end <= length; left--) end += number(end, 1) ? 33 : 17;
+  let last = 0;
+  for (let left = number(at, 12); left > 0 && end <= length; left--) {
+    const range = number(end, 1) === 1;
+    const from = number(end + 1, 16);
+    const to = range ? number(end + 17, 16) : from;
+    if (from <= last || to < from || to > highest) return Infinity;
+    last = to;
+    end += range ? 33 : 17;
+  }
   return end;
 }
 
 /** A list of vendors, by range or one bit each. */
-const endOfVendors = (segment: Bits, at: number): number =>
-  segment.number(at + 16, 1) ? endOfRanges(segment, at + 17) : at + 17 + segment.number(at, 16);
+function endOfVendors(segment: Bits, at: number): number {
+  const highest = segment.number(at, 16);
+  return segment.number(at + 16, 1) ? endOfRanges(segment, at + 17, highest) : at + 17 + highest;
+}
 
 /** Vendors with consent, vendors with legitimate interest, then the publisher's restrictions. */
 function endOfCore(core: Bits): number {

@@ -126,10 +126,12 @@ try {
     // this tab's own session, and a cookie that is hard to remove
     await press('#break');
     await frame.getByText('Close').waitFor();
-    await page.frames().find((f) => f.url().startsWith(host)).evaluate(() => {
+    assert.equal(await page.frames().find((f) => f.url().startsWith(host)).evaluate(() => {
       sessionStorage.setItem('stand-in-platform', 'granted');
-      document.cookie = '__Host-stand-in=1; Path=/; Secure';
-    });
+      document.cookie = '__Host-one=1; Path=/; Secure; SameSite=None';
+      document.cookie = '__Host-two=1; Path=/; Secure; SameSite=None; Partitioned';
+      return document.cookie.match(/__Host-/g)?.length;
+    }), 2);
     await frame.getByText('Close').click();
     await log('back in the game');
     const other = await context.newPage();

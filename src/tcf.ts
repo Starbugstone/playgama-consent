@@ -35,6 +35,8 @@ export function answerIn(tc: TcData, now: number): 'granted' | 'refused' | 'none
 
 export interface ConsentPlatform {
   readonly state: Consent;
+  /** The state is what the player has just answered in the platform's own window, on this page; not one it remembers. */
+  readonly answered: boolean;
   /** Called on every change, at any time. */
   onChange: () => void;
   /** Called once per page, after the player has said yes in the game. It asks the player if it holds no valid answer. */
@@ -55,6 +57,7 @@ export interface TcfPlatformOptions {
 }
 
 export class TcfPlatform implements ConsentPlatform {
+  answered = false;
   private said: Consent = 'pending';
   /** When the string behind a yes grows too old: that can happen while the page is open. */
   private until = 0;
@@ -81,6 +84,7 @@ export class TcfPlatform implements ConsentPlatform {
 
   private hear(tc: TcData | null, success: boolean): void {
     const turn = ++this.heard;
+    this.answered = tc?.eventStatus === 'useractioncomplete';
     if (success !== true || typeof tc !== 'object' || tc === null) return this.become('none');
     if (tc.eventStatus === 'cmpuishown') return this.become('asking');
     if (tc.eventStatus !== 'tcloaded' && tc.eventStatus !== 'useractioncomplete') {

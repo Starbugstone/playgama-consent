@@ -15,12 +15,13 @@ function card(text, buttons) {
 
 const platform = {
   state: 'pending',
+  answered: false,
   onChange() {},
   say(state) { platform.state = state; platform.onChange(); },
   start() {
     const kept = localStorage.getItem('stand-in-platform') ?? sessionStorage.getItem('stand-in-platform');
     if (kept) return platform.say(kept);
-    const answer = (state) => () => { localStorage.setItem('stand-in-platform', state); platform.say(state); };
+    const answer = (state) => () => { platform.answered = true; localStorage.setItem('stand-in-platform', state); platform.say(state); };
     platform.say('asking');
     card('Stand-in consent window', [['Refuse', answer('refused')], ['Accept', answer('granted')]]);
   },

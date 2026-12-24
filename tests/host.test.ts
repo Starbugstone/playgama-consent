@@ -9,9 +9,9 @@ afterEach(() => vi.unstubAllGlobals());
 function serve(local = memory(), databases?: Parameters<typeof hostPage>[1]) {
   const page = hostPage(local, databases);
   const platform = {
-    state: 'pending' as Consent, starts: 0, onChange: (): void => {},
+    state: 'pending' as Consent, answered: false, starts: 0, onChange: (): void => {},
     start(): void { platform.starts++; },
-    say(state: Consent): void { platform.state = state; platform.onChange(); },
+    say(state: Consent, answered = false): void { Object.assign(platform, { state, answered }); platform.onChange(); },
   };
   const source = {
     prepared: 0, asked: [] as AdEvents[],
@@ -131,7 +131,7 @@ describe('the ad host', () => {
     await settle();
     h.platform.say('asking');
     h.platform.say('pending');
-    h.platform.say('granted');
+    h.platform.say('granted', true);
     expect(h.heard()).toEqual(['hello', 'asking', 'pending', 'granted']);
     expect([...h.local.data]).toEqual([[GRANTED_KEY, 'b']]);
 
@@ -154,12 +154,22 @@ describe('the ad host', () => {
     expect(h.source.prepared + h.source.asked.length).toBe(0);
   });
 
+  it('a platform that opens its window, then falls back on an old answer, is not believed either', async () => {
+    const h = serve();
+    h.hear({ type: 'confirm', yes: 'a' });
+    await settle();
+    h.platform.say('asking');
+    h.platform.say('granted');
+    expect(h.heard()).toEqual(['hello', 'asking', 'none']);
+    expect(h.local.data.size).toBe(0);
+  });
+
   it('a window answered late, for a yes that no longer stands, does not count for the new one', async () => {
     const late = serve();
     late.hear({ type: 'confirm', yes: 'a' });
     await settle();
     late.platform.say('asking');
-    late.platform.say('granted');
+    late.platform.say('granted', true);
     const now = serve(late.local);
     now.hear({ type: 'prepare', yes: 'b' });
     await settle();
@@ -182,7 +192,7 @@ describe('the ad host', () => {
     h.hear({ type: 'confirm', yes: 'a' });
     await settle();
     h.platform.say('asking');
-    h.platform.say('granted');
+    h.platform.say('granted', true);
     expect(h.heard()).toEqual(['hello', 'asking', 'none']);
   });
 
@@ -202,7 +212,7 @@ describe('the ad host', () => {
     await settle();
     expect(databases.size).toBe(0);
     expect(h.local.data.size).toBe(0);
-    expect(h.cookies).toEqual(['left=; Max-Age=0; Path=/; Secure', 'left=; Max-Age=0; Path=/; Secure; SameSite=None; Partitioned']); // no Domain
+    expect(h.cookies).toEqual(['left=; Max-Age=0; Path=/; Secure; SameSite=None', 'left=; Max-Age=0; Path=/; Secure; SameSite=None; Partitioned']); // no Domain
     expect(h.platform.starts).toBe(0);
     expect(h.heard()).toEqual(['hello', 'forgotten']);
   });

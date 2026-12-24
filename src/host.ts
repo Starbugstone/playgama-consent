@@ -30,7 +30,6 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
   const say = (message: FromHost): void => window.parent.postMessage(wrap(id, message), gameOrigin);
   /** The player's yes that this frame works for. */
   let yes = '';
-  let asked = false;
   const allowed = (): boolean => platform.state === 'granted' && grantedFor() === yes;
   let job: 'confirm' | 'prepare' | null = null;
   let requested = false;
@@ -66,8 +65,7 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
       job = message.type;
       yes = message.yes;
       platform.onChange = () => {
-        if (platform.state === 'asking') asked = true;
-        if (platform.state === 'granted' && asked) remember(yes);
+        if (platform.state === 'granted' && platform.answered) remember(yes);
         say({ type: 'consent', state: platform.state === 'granted' && !allowed() ? 'none' : platform.state });
         proceed();
       };
@@ -115,9 +113,8 @@ async function wipe(): Promise<boolean> {
     for (const pair of document.cookie.split(';')) {
       const name = pair.split('=')[0]!.trim();
       if (!name) continue;
-      // names starting with __Host- or __Secure- need the first, and partitioned cookies the second
-      document.cookie = `${name}=; Max-Age=0; Path=/; Secure`;
-      document.cookie = `${name}=; Max-Age=0; Path=/; Secure; SameSite=None; Partitioned`;
+      // a frame may only write such cookies, and partitioned ones are kept apart
+      for (const jar of ['', '; Partitioned']) document.cookie = `${name}=; Max-Age=0; Path=/; Secure; SameSite=None${jar}`;
     }
     const names = (await window.indexedDB.databases()).flatMap(({ name }) => name ?? []);
     const removed = await Promise.all(names.map((name) => new Promise<boolean>((resolve) => {
