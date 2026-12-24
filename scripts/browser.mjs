@@ -13,7 +13,7 @@ const serve = async (headers) => {
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
     try {
-      const body = await readFile(root + (path.startsWith('/dist/') ? path : `/example${path}`));
+      const body = await readFile(root + (/^\/(dist|tests\/browser)\//.test(path) ? path : `/example${path}`));
       res.writeHead(200, { 'content-type': types[extname(path)] ?? 'text/plain', ...headers() }).end(body);
     } catch {
       res.writeHead(404).end();
@@ -24,12 +24,17 @@ const serve = async (headers) => {
 };
 
 let game = '';
+let near = '';
 const { version } = JSON.parse(await readFile(`${root}package.json`, 'utf8'));
-const servers = [await serve(() => ({})), await serve(() => ({})), await serve(() => ({ 'content-security-policy': `frame-ancestors ${game}; style-src 'self'; script-src 'self'` }))];
+const servers = [await serve(() => ({})), await serve(() => ({})), await serve(() => ({ 'content-security-policy': `frame-ancestors ${game} ${near}; style-src 'self'; script-src 'self'` }))];
 game = `http://127.0.0.1:${servers[0].address().port}`;
 // another site as well as another port, so cookies are apart too
 const stranger = `http://127.0.0.1:${servers[1].address().port}`;
 const host = `http://localhost:${servers[2].address().port}`;
+
+// two names on one site, as a game and its ad host have them: Stape's cookies are for the same site only
+near = `http://game.localhost:${servers[0].address().port}`;
+const nearHost = `http://breaks.game.localhost:${servers[2].address().port}`;
 
 const channel = process.env.BROWSER_CHANNEL ?? 'chrome';
 const browser = await chromium.launch(channel ? { channel } : {});
@@ -39,7 +44,7 @@ try {
   const outside = [];
   const guard = (route) => {
     const { origin } = new URL(route.request().url());
-    if ([game, host, stranger].includes(origin)) return route.continue();
+    if ([game, host, stranger, near, nearHost].includes(origin)) return route.continue();
     outside.push(route.request().url());
     return route.abort();
   };
@@ -585,6 +590,216 @@ try {
     await other.log('no ad');
     await t.log('back in the game');
     assert.deepEqual(await held(), []);
+  });
+
+  // Stape and the separate consent for Playgama, with a fake Stape that has the documented shape.
+  const stape = (name, work) => own(name, async ({ player, source }) => {
+    const loads = [];
+    player.on('request', (r) => { if (r.url().includes('fake-stape')) loads.push(r.url()); });
+    const tab = async (extra = '') => {
+      const p = await player.newPage();
+      await p.goto(`${near}/game.html?host=${encodeURIComponent(`${nearHost}/tests/browser/stape.html?game=${encodeURIComponent(near)}${extra}`)}`);
+      const inside = p.frameLocator('iframe');
+      return {
+        page: p, inside,
+        press: (id) => p.locator(id).click(),
+        log: (text) => p.locator('#log', { hasText: text }).waitFor().catch(async () => {
+          throw new Error(`Waited for "${text}", but the game says "${await p.locator('#log').textContent()}"`);
+        }),
+        ours: async (label) => {
+          await inside.getByRole('dialog').waitFor();
+          await p.waitForTimeout(600);
+          await inside.getByRole('button', { name: label }).click();
+        },
+        // once the game has heard that the window is up: a machine can answer before that, a person can't
+        theirs: async (label) => {
+          await inside.getByText('Fake Stape window').waitFor(); // our own window was `asking` too
+          await p.waitForFunction(() => breaks.consent === 'asking');
+          await inside.getByText(label, { exact: true }).click();
+        },
+      };
+    };
+    await work({ player, tab, source, loads });
+  });
+  const cookies = async (player) => (await player.cookies()).map((c) => `${c.name} ${c.domain}`).sort();
+
+  stape('Stape: a no to Playgama loads nothing from Stape', async ({ player, tab, source, loads }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.ours('Refuse all');
+    await t.log('no ads');
+    assert.deepEqual([loads, source, await cookies(player)], [[], [], []]);
+  });
+  for (const label of ['Reject all', 'Without vendor 9']) {
+    stape(`Stape: "${label}" there is a no in the game, and clears both answers`, async ({ player, tab, source, loads }) => {
+      const t = await tab();
+      await t.press('#yes');
+      await t.ours('Accept all');
+      await t.theirs(label);
+      await t.log('no ads');
+      assert.equal(await t.page.evaluate(() => preference.answer.choice), 'denied');
+      assert.equal(await t.page.evaluate(() => preference.leftovers), false);
+      assert.equal(loads.length, 1);
+      assert.deepEqual([source, await cookies(player)], [[], []]);
+      await t.press('#yes'); // and a new yes is asked in full
+      await t.ours('Accept all');
+      await t.theirs('Allow all');
+      await t.log('consent: granted');
+    });
+  }
+  stape('Stape: two answers lead to an ad, last until the next visit, and go with a no in the game', async ({ player, tab, source }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+    assert.deepEqual(source, []);
+    assert.deepEqual(await cookies(player), ['euconsent-v2 breaks.game.localhost', 'stape_consent breaks.game.localhost']);
+    await t.page.close();
+    const later = await tab();
+    await later.press('#break');
+    await later.inside.getByText('Close').waitFor();
+    assert.deepEqual(source, ['prepare', 'request']);
+    const other = await tab();
+    await other.press('#no');
+    await other.log('no ads');
+    await later.log('back in the game');
+    assert.deepEqual(await cookies(player), []);
+    await other.press('#break');
+    await other.log('no ad');
+    await other.press('#yes');
+    await other.ours('Accept all');
+    await other.inside.getByText('Fake Stape window').waitFor();
+    assert.equal(source.length, 2);
+  });
+  // each withdraws in a second tab while an ad is up in the first, which is never loaded again
+  const elsewhere = {
+    'reset through Stape': (frame) => frame.evaluate(() => __stapeCmp.reset()),
+    'a no given to Stape': (frame) => frame.evaluate(() => __stapeCmp.reject()),
+    'a part refused in Stape, with the same string': (frame) => frame.evaluate(() => {
+      const [, value] = document.cookie.match(/stape_consent=([^;]*)/);
+      const next = { ...JSON.parse(decodeURIComponent(value)), decision: 'partial', timestamp: Date.now() };
+      document.cookie = `stape_consent=${encodeURIComponent(JSON.stringify(next))}; Path=/; SameSite=Lax; Max-Age=3600`;
+    }),
+    'its cookies gone, with nothing of ours running there': (frame) => frame.evaluate(() => {
+      for (const name of ['stape_consent', 'euconsent-v2']) document.cookie = `${name}=; Path=/; Max-Age=0`;
+    }),
+  };
+  for (const [name, withdraw] of Object.entries(elsewhere)) {
+    stape(`Stape: ${name} in another tab takes the ad off this one without a reload`, async ({ player, tab, source, loads }) => {
+      const t = await tab();
+      await t.press('#yes');
+      await t.ours('Accept all');
+      await t.theirs('Allow all');
+      await t.log('consent: granted');
+      await t.press('#break');
+      await t.inside.getByText('Close').waitFor();
+      const other = await player.newPage();
+      await other.goto(`${near}/game.html`);
+      const running = !name.startsWith('its cookies');
+      await other.evaluate(([url, id]) => new Promise((done) => {
+        const f = document.createElement('iframe');
+        f.onload = done;
+        f.src = `${url}#${id}`;
+        document.body.append(f);
+      }), [running ? `${nearHost}/tests/browser/only-stape.html` : `${nearHost}/nothing`, 'x']);
+      const frame = other.frames().find((f) => f.url().startsWith(nearHost));
+      if (running) await frame.waitForFunction(() => window.__stapeCmp?.reset);
+      await withdraw(frame);
+      const from = Date.now();
+      await t.log('back in the game');
+      assert.ok(Date.now() - from < 3000);
+      assert.equal(await t.page.locator('iframe').count(), 0);
+      const before = [source.length, loads.length];
+      await t.press('#break'); // asks the ad host again, and gets nothing
+      await t.log('no ad');
+      assert.deepEqual([source.length, loads.length], [before[0], before[1] + 1]);
+    });
+  }
+  stape('Stape: withdrawn during a break, that is a no in the game, and a new yes counts', async ({ player, tab, source }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+    await t.press('#break');
+    await t.inside.getByText('Close').waitFor();
+    await t.page.frames().find((f) => f.url().startsWith(nearHost)).evaluate(() => __stapeCmp.reset());
+    await t.log('no ads');
+    assert.equal(await t.page.evaluate(() => preference.answer.choice), 'denied');
+    assert.deepEqual(await cookies(player), []);
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+    await t.press('#break');
+    await t.inside.getByText('Close').waitFor();
+    assert.equal(source.length, 4);
+  });
+  for (const full of [false, true]) stape(`Stape: a yes that ends during an ad stays ended when the clock goes back${full ? ', with a full storage too' : ''}, and a new one counts`, async ({ player, tab, source }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+    await t.press('#break');
+    await t.inside.getByText('Close').waitFor();
+    await t.page.frames().find((f) => f.url().startsWith(nearHost)).evaluate((fill) => {
+      for (let size = fill ? 2 ** 22 : 0; size; size >>= 1) {
+        try {
+          for (let i = 0; ; i++) localStorage.setItem(`filler ${size} ${i}`, 'x'.repeat(size));
+        } catch { /* a smaller piece may still fit */ }
+      }
+      const { now } = Date;
+      Date.now = () => now() + 3_601_000;
+    }, full);
+    await t.log('back in the game');
+    assert.equal((await cookies(player)).length, 2);
+    await t.press('#break'); // in a new frame, with the right time
+    await t.log('no ad');
+    assert.deepEqual(source, ['prepare', 'request']);
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+  });
+  stape('Stape: when it is down, one break waits and the next ones go straight on', async ({ player, tab, source }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+    await player.route('**/fake-stape.js*', (route) => route.abort());
+    await t.press('#break');
+    await t.log('no ad');
+    const from = Date.now();
+    await t.press('#break');
+    await t.log('no ad');
+    assert.ok(Date.now() - from < 1000);
+    assert.equal(await t.page.locator('iframe').count(), 0);
+    assert.deepEqual(source, []);
+  });
+  stape('Stape: set to all subdomains, a withdrawal is not said to be done, and no later yes counts', async ({ tab, source }) => {
+    const t = await tab('&all');
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+    await t.press('#no');
+    await t.log('no ads');
+    assert.equal(await t.page.evaluate(() => preference.leftovers), true);
+    await t.press('#yes');
+    await t.log('consent: none');
+    await t.press('#break');
+    await t.log('no ad');
+    assert.deepEqual(source, []);
+  });
+  stape('Stape: without the standard interface there is no consent', async ({ tab, source }) => {
+    const t = await tab('&silent');
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.log('consent: none');
+    assert.deepEqual(source, []);
   });
   await Promise.all([1, 2, 3].map(async () => { while (journeys.length) await journeys.shift()(); }));
   assert.deepEqual(outside, []);

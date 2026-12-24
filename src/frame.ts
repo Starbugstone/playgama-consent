@@ -47,10 +47,14 @@ export interface BreakFrameOptions {
   readonly patienceMs: number;
 }
 
+/** After a silence, breaks go on without a frame for this long: a service that is down must not hold up every one of them. */
+export const QUIET_MS = 10 * 60_000;
+
 export class BreakFrame implements Breaks {
   consent: Consent = 'none';
   private current: Line | null = null;
   private readonly address: string;
+  private quietUntil = 0;
 
   constructor(private readonly options: BreakFrameOptions) {
     this.address = new URL(options.url, window.location.href).href;
@@ -64,6 +68,7 @@ export class BreakFrame implements Breaks {
     return new Promise((resolve) => {
       const yes = this.options.yes();
       if (yes === null || signal?.aborted) return resolve('none');
+      let pending = false;
       const line = this.open('consent', yes, signal, (message) => {
         if (message.type === 'hello') {
           line.wait();
@@ -72,12 +77,15 @@ export class BreakFrame implements Breaks {
           this.consent = 'none';
           line.close();
         } else if (message.type === 'consent') {
+          if (message.state === 'none' && pending) this.quiet();
+          pending = message.state === 'pending';
           this.consent = message.state;
           if (message.state === 'asking') line.stopWaiting();
           else if (message.state === 'pending') line.wait();
           else line.close();
         }
       }, () => {
+        if (this.consent === 'granted') this.quietUntil = 0;
         if (this.consent === 'pending' || this.consent === 'asking' || this.options.yes() !== yes) this.consent = 'none';
         resolve(this.consent);
       });
@@ -88,8 +96,9 @@ export class BreakFrame implements Breaks {
     return new Promise((resolve) => {
       const moment = Promise.resolve(when).then(() => true, () => false);
       const yes = this.options.yes();
-      if (yes === null || signal.aborted) return resolve(null);
+      if (yes === null || signal.aborted || Date.now() < this.quietUntil) return resolve(null);
       let asked = false;
+      let pending = false;
       let gone: () => void = () => {};
       let shown: Promise<void> | null = null;
       const show = (): Promise<void> => (shown ??= new Promise((done) => {
@@ -110,6 +119,8 @@ export class BreakFrame implements Breaks {
           });
         } else if (message.type === 'consent') {
           this.consent = message.state;
+          if (message.state === 'none' && pending) this.quiet(); // the platform was waited for, and gave up before we did
+          pending = message.state === 'pending';
           if (message.state === 'granted') {
             if (!asked) line.stopWaiting(); // ready: the game's own moment may take as long as it likes
             line.say({ type: 'load', grant: message.grant }); // says nothing if the yes has ended meanwhile
@@ -148,7 +159,11 @@ export class BreakFrame implements Breaks {
     this.current?.close();
     const { mount, patienceMs } = this.options;
     const stands = (): boolean => yes === null || this.options.yes() === yes;
-    return (this.current = new Line(this.address, (frame) => mount(frame, purpose), patienceMs, stands, signal, hear, closed));
+    return (this.current = new Line(this.address, (frame) => mount(frame, purpose), patienceMs, stands, signal, hear, closed, () => this.quiet()));
+  }
+
+  private quiet(): void {
+    this.quietUntil = Date.now() + QUIET_MS;
   }
 }
 
@@ -172,6 +187,7 @@ class Line {
     private readonly signal: AbortSignal | undefined,
     private readonly hear: (message: FromHost) => void,
     private readonly onClose: () => void,
+    private readonly onSilence: () => void,
   ) {
     const address = new URL(url);
     this.origin = address.origin;
@@ -198,7 +214,11 @@ class Line {
   /** Closes unless something is heard that stops the wait. */
   wait(): void {
     clearTimeout(this.timer);
-    if (!this.closed) this.timer = setTimeout(this.close, this.patienceMs);
+    if (this.closed) return;
+    this.timer = setTimeout(() => {
+      this.onSilence();
+      this.close();
+    }, this.patienceMs);
   }
 
   stopWaiting(): void {

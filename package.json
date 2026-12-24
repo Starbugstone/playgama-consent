@@ -1,6 +1,6 @@
 {
   "name": "playgama-consent",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Consent and isolation for one Playgama ad in a browser game: nothing outside the game is contacted before a yes, and none of it runs in the game's page.",
   "license": "UNLICENSED",

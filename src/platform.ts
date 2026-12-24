@@ -9,6 +9,9 @@ export interface ConsentPlatform {
   readonly state: Consent;
   /** The state is what the player has just answered in the platform's own window, on this page; not one it remembers. */
   readonly answered: boolean;
+  /** Cookies it may leave on this host. If one is still there after the host was cleared, it belongs to a parent domain, and
+   *  the host counts as not cleared. */
+  readonly cookies?: readonly string[];
   /** Called on every change, at any time. */
   onChange: () => void;
   /** Called once per page, after the player has said yes in the game. It asks the player if it holds no valid answer. */

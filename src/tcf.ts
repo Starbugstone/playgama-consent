@@ -8,11 +8,13 @@ import { readTcString } from './tc-string';
 
 export interface TcData {
   tcString?: unknown;
+  cmpId?: unknown;
   gdprApplies?: unknown;
   isServiceSpecific?: unknown;
   cmpStatus?: unknown;
   eventStatus?: unknown;
   purpose?: { consents?: Record<number, unknown> };
+  vendor?: { consents?: Record<number, unknown> };
 }
 
 export type TcfApi = (command: string, version: number, callback: (data: TcData | null, success: boolean) => void, parameter?: unknown) => unknown;

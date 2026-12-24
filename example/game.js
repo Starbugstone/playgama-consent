@@ -45,9 +45,9 @@ on('#no', no);
 on('#break', async () => {
   const over = new AbortController(); // abort it when the player moves on
   const ad = await breaks.request({ signal: over.signal });
-  if (!ad) return log(`no ad (${breaks.consent})`);
-  await ad.show();
-  log('back in the game');
+  await ad?.show();
+  if (breaks.consent === 'refused') return no(); // the platform has heard a no, now or in the meantime
+  log(ad ? 'back in the game' : `no ad (${breaks.consent})`);
 });
 
 // for scripts/browser.mjs

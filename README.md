@@ -20,13 +20,13 @@ appear, the wording and the buttons stay in your game.
 Each release has a packed file. Your lock file pins its hash, and no Git, token or registry account is needed.
 
 ```sh
-npm install --save-exact https://github.com/Starbugstone/playgama-consent/releases/download/v0.2.0/playgama-consent-0.2.0.tgz
+npm install --save-exact https://github.com/Starbugstone/playgama-consent/releases/download/v0.3.0/playgama-consent-0.3.0.tgz
 ```
 
 | Import | Runs on | Holds |
 | --- | --- | --- |
 | `playgama-consent` | the game | `StoredPreference`, `BreakFrame` |
-| `playgama-consent/host` | the ad host only | `serveFrame`, `TcfPlatform`, `PlaygamaSource` |
+| `playgama-consent/host` | the ad host only | `serveFrame`, `StapePlatform`, `TcfPlatform`, `PlaygamaSource` |
 | `playgama-consent/choice` | the ad host only | `ChoicePlatform`, `noticeDigest`, `gapsIn` |
 | `playgama-consent/pretend` | previews and tests | `PretendBreaks`, `ScriptedBreaks` |
 
@@ -56,7 +56,8 @@ const breaks = new BreakFrame({
    `'refused'`, record that as a no in your game too.
 3. **At a break**, `const ad = await breaks.request({ signal })`, then `await ad?.show()`. `null` means no ad, whatever the
    reason. Abort the signal when the player moves on. If `breaks.consent` is `'asking'` afterwards, the platform needs to ask
-   again: call `confirm` at the next quiet moment.
+   again: call `confirm` at the next quiet moment. If it is `'refused'`, also after `show`, the player has withdrawn at the platform:
+   record that as a no, as in step 4. Otherwise their next yes there could not count.
 4. **After a no**, `if (preference.leftovers && await breaks.forget()) preference.cleared()`. If that fails, try again on a
    later visit.
 
@@ -76,6 +77,8 @@ Good to know:
 - `patienceMs` is the longest silence: a frame that does not load, an `eligible` rule or a platform that says nothing, an ad that
   is asked for and does not come, or one that is shown and never draws. Once consent is confirmed, `when` may take as long as
   it likes.
+- After such a silence, or when a platform was waited for and gave up by itself, `request` returns `null` at once for ten minutes, or until a `confirm` succeeds. A service that is down holds up
+  one break, not all of them.
 - A no in another tab ends the job here at once, an ad on screen included, as long as the choice is in `localStorage`.
 - While a consent window or an ad is up, make the page behind it `inert` and give the frame the focus, so that a keyboard
   can't reach the game underneath. `example/game.js` shows one way.
@@ -126,6 +129,28 @@ The host needs a name of its own, over `http` or `https`; another port is not en
 an ad could still read and set cookies of that whole domain. Keep saves and logins out of such cookies. Only a separate
 domain name avoids it altogether.
 
+## With Stape
+
+`StapePlatform` joins two consents: Stape's window, a platform registered with IAB Europe as number 506, for the companies on the IAB list,
+and [our own window](#our-own-consent-window) for Playgama, which is not on that list. Our own window comes first, so a no there loads nothing from
+Stape. [docs/stape.md](docs/stape.md) has the settings, the hosts, the checks and how to try one real ad.
+
+An ad needs all of this, on top of [what counts as a yes](#on-the-ad-host) for any platform:
+
+- both answers given on this page for this yes, or remembered from it;
+- Stape's own decision, `granted` by the player, under GDPR with blocking consent and TCF on, with nothing turned off;
+- 506 in the string and in the data, purpose 1 asked, and the list of vendors shown that TCF 2.3 requires;
+- each company in `vendors` shown, allowed by the publisher, and accepted by the player.
+
+A no on either side counts at once and for good. Stape doesn't tell tabs that are already open about a withdrawal, so the host keeps
+looking whether its two cookies, `euconsent-v2` and `stape_consent`, still hold the very string and decision of the yes. If either is gone, expired
+or different, the ad goes within seconds, and that yes is over. The host notes which answer has expired, so a clock set back doesn't revive it. If Stape's two interfaces disagree, or its scripts don't arrive within
+ten seconds, there is no ad. If one of Stape's cookies is still there after the host was cleared, `forget` fails and no new yes counts.
+That is what happens when Stape is set to keep the answer for all subdomains.
+
+A no in the game removes Stape's cookies without telling Stape, because that would mean loading it once more. Its log of answers may therefore
+hold the yes, and not the withdrawal.
+
 ## Our own consent window
 
 `ChoicePlatform` asks the player itself: free, hosted by you, and with nobody else involved. It is not certified, offers no
@@ -169,7 +194,9 @@ is complete and correct is for you to check, with a lawyer if need be.
   it. No lawyer has checked it.
 - No real ad has been requested through this package. Whether Playgama fills an ad inside such a frame, and whether it
   wants the frame's host or the game's host registered, is not documented.
-- No real consent platform has been connected.
+- No real consent platform has been connected. The checks use a fake with the shape of Stape's documentation, which never mentions
+  `__tcfapi` by name.
+- Whether Playgama accepts a consent for itself that is outside the consent string, and which IAB vendors take part in its ads.
 - The frame's `sandbox` allows scripts, its own storage and pop-ups. A real ad may need more.
 
 ## Try it, change it

@@ -1,26 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readTcString } from '../src/tc-string';
 import { STRING_LASTS_MS, TcfPlatform, answerIn, type TcData, type TcfApi } from '../src/tcf';
+import { NOW, bin, core, shown } from './tc';
 import { settle } from './world';
 
 /** The example in the IAB's own description of the format. */
 const IAB_EXAMPLE = 'CQSbk4AQSbk4ANwAAAENAwCgAAAAAAAAAAYgACPAAAAA.IDKQA4AAgAKAGQAygAAA.YAAAAAAAAAAA';
-const NOW = Date.UTC(2026, 11, 24);
-
-/** A complete core string for these tests only, naming no vendor and no platform. `tail`: the bits after the fixed part. */
-function core({ version = 2, updated = NOW, specific = true, purposes = [1, 2, 7], tail = '0'.repeat(17 + 17 + 12) } = {}): string {
-  const bits = [...Array<number>(213).fill(0), ...tail].map(Number);
-  while (bits.length % 6) bits.push(0);
-  const put = (from: number, length: number, n: number): void => {
-    for (let i = 0; i < length; i++) bits[from + i] = Math.floor(n / 2 ** (length - 1 - i)) % 2;
-  };
-  put(0, 6, version);
-  put(42, 36, updated / 100);
-  put(138, 1, Number(specific));
-  for (const p of purposes) put(151 + p, 1, 1);
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-  return Array.from({ length: bits.length / 6 }, (_, i) => alphabet[parseInt(bits.slice(i * 6, i * 6 + 6).join(''), 2)]).join('');
-}
 
 const said = (more: TcData = {}, string: Parameters<typeof core>[0] = {}): TcData => ({
   tcString: core(string), gdprApplies: true, isServiceSpecific: true, cmpStatus: 'loaded', eventStatus: 'tcloaded',
@@ -35,10 +20,11 @@ describe('the TC string', () => {
   });
 
   it('reads the fields it needs', () => {
-    expect(readTcString(core({ purposes: [1, 24] }))).toEqual({ updated: NOW, serviceSpecific: true, purposes: new Set([1, 24]) });
+    expect(readTcString(core({ purposes: [1, 24], cmp: 506 }))).toMatchObject({ updated: NOW, cmpId: 506, serviceSpecific: true, purposes: new Set([1, 24]), purposeOneLeftOut: false, standardTexts: true });
+    expect(readTcString(core({ oneLeftOut: true }))!.purposeOneLeftOut).toBe(true);
+    expect(readTcString(core({ ownTexts: true }))!.standardTexts).toBe(false);
   });
 
-  const bin = (n: number, length: number) => n.toString(2).padStart(length, '0');
   const range = `${bin(900, 16)}1${bin(2, 12)}0${bin(7, 16)}1${bin(800, 16)}${bin(900, 16)}`;
   const none = '0'.repeat(17);
 
@@ -51,6 +37,27 @@ describe('the TC string', () => {
     expect(readTcString(core({ tail: tail.slice(0, -7) }))).toBeNull();
     expect(readTcString(core({ tail: `${tail}${'0'.repeat(30)}` }))).toBeNull();
     expect(readTcString(core({ tail: `${tail}000001` }))).toBeNull();
+  });
+
+  it('knows which vendors have consent, however they are written', () => {
+    const having = (tail: string) => [0, 1, 6, 7, 8, 799, 800, 850, 900, 901, 1.5].filter((id) => readTcString(core({ tail }))!.vendor(id));
+    expect(having(`${range}${none}${bin(0, 12)}`)).toEqual([7, 800, 850, 900]);
+    expect(having(`${bin(8, 16)}000000010${none}${bin(0, 12)}`)).toEqual([7]);
+    expect(having(`${none}${range}${bin(0, 12)}`), 'a legitimate interest is no consent').toEqual([]);
+  });
+
+  it('knows which vendors the player was shown, if the string says so', () => {
+    expect(readTcString(core())!.disclosed).toBeNull();
+    const { disclosed } = readTcString(`${core()}.${shown(3, 10)}`)!;
+    expect([2, 3, 4, 10, 11].filter((id) => disclosed!(id))).toEqual([3, 10]);
+  });
+
+  it('knows what the publisher forbids to a vendor', () => {
+    const rule = (purpose: number, type: number, from: number, to: number) => `${bin(purpose, 6)}${bin(type, 2)}${bin(1, 12)}1${bin(from, 16)}${bin(to, 16)}`;
+    const { forbidden } = readTcString(core({ tail: `${range}${none}${bin(4, 12)}${rule(2, 1, 1, 50)}${rule(1, 2, 8, 8)}${rule(7, 0, 5, 9)}${rule(7, 0, 20, 20)}` }))!;
+    expect([4, 5, 9, 10, 20].filter((id) => forbidden(7, id))).toEqual([5, 9, 20]);
+    expect(forbidden(2, 7), 'asking for consent forbids nothing').toBe(false);
+    expect([7, 8].map((id) => forbidden(1, id)), 'a legitimate interest instead of consent').toEqual([false, true]);
   });
 
   it.each([

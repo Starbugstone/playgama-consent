@@ -4,8 +4,20 @@
 
 export interface TcCore {
   readonly updated: number;
+  /** The platform that wrote the string, by its number in IAB Europe's register. */
+  readonly cmpId: number;
   readonly serviceSpecific: boolean;
   readonly purposes: ReadonlySet<number>;
+  /** The player was not asked about purpose 1. */
+  readonly purposeOneLeftOut: boolean;
+  /** This vendor, by its number on the IAB list, has the player's consent. */
+  vendor(id: number): boolean;
+  /** The player was shown this vendor. Null when the string does not say who was shown, which TCF 2.3 requires. */
+  readonly disclosed: ((id: number) => boolean) | null;
+  /** The player saw the standard texts, not the publisher's own. */
+  readonly standardTexts: boolean;
+  /** The publisher does not let this vendor use this purpose on the player's consent. */
+  forbidden(purpose: number, vendor: number): boolean;
 }
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -25,7 +37,24 @@ export function readTcString(value: unknown): TcCore | null {
   if (!fits(core!, endOfCore(core!))) return null;
   const purposes = new Set<number>();
   for (let p = 1; p <= 24; p++) if (number(151 + p, 1)) purposes.add(p);
-  return { updated: number(42, 36) * 100, serviceSpecific: number(138, 1) === 1, purposes };
+  const shown = others[kinds.indexOf(1)];
+  const restrictions = endOfVendors(core!, endOfVendors(core!, FIXED_BITS));
+  return {
+    updated: number(42, 36) * 100, cmpId: number(78, 12), serviceSpecific: number(138, 1) === 1, purposes,
+    purposeOneLeftOut: number(200, 1) === 1,
+    standardTexts: number(139, 1) === 0,
+    vendor: (id) => holdsVendor(core!, FIXED_BITS, id),
+    disclosed: shown ? (id) => holdsVendor(shown, 3, id) : null,
+    forbidden: (purpose, vendor) => {
+      let at = restrictions + 12;
+      for (let left = number(restrictions, 12); left > 0; left--) {
+        // type 1 asks for consent, as here. 0 forbids the purpose, and 2 wants a legitimate interest instead.
+        if (number(at, 6) === purpose && number(at + 6, 2) !== 1 && inRanges(core!, at + 8, vendor)) return true;
+        at = endOfRanges(core!, at + 8);
+      }
+      return false;
+    },
+  };
 }
 
 interface Bits {
@@ -73,6 +102,22 @@ function endOfRanges({ number, length }: Bits, at: number, highest = 0xffff): nu
 function endOfVendors(segment: Bits, at: number): number {
   const highest = segment.number(at, 16);
   return segment.number(at + 16, 1) ? endOfRanges(segment, at + 17, highest) : at + 17 + highest;
+}
+
+function inRanges({ number }: Bits, at: number, id: number): boolean {
+  let next = at + 12;
+  for (let left = number(at, 12); left > 0; left--) {
+    const range = number(next, 1) === 1;
+    const from = number(next + 1, 16);
+    if (id >= from && id <= (range ? number(next + 17, 16) : from)) return true;
+    next += range ? 33 : 17;
+  }
+  return false;
+}
+
+function holdsVendor(segment: Bits, at: number, id: number): boolean {
+  if (!Number.isInteger(id) || id < 1 || id > segment.number(at, 16)) return false;
+  return segment.number(at + 16, 1) ? inRanges(segment, at + 17, id) : segment.number(at + 16 + id, 1) === 1;
 }
 
 /** Vendors with consent, vendors with legitimate interest, then the publisher's restrictions. */
