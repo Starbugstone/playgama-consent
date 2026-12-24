@@ -683,7 +683,7 @@ try {
     }),
   };
   for (const [name, withdraw] of Object.entries(elsewhere)) {
-    stape(`Stape: ${name} in another tab takes the ad off this one without a reload`, async ({ player, tab, source }) => {
+    stape(`Stape: ${name} in another tab takes the ad off this one without a reload`, async ({ player, tab, source, loads }) => {
       const t = await tab();
       await t.press('#yes');
       await t.ours('Accept all');
@@ -707,10 +707,10 @@ try {
       await t.log('back in the game');
       assert.ok(Date.now() - from < 3000);
       assert.equal(await t.page.locator('iframe').count(), 0);
-      const before = source.length;
-      await t.press('#break');
+      const before = [source.length, loads.length];
+      await t.press('#break'); // asks the ad host again, and gets nothing
       await t.log('no ad');
-      assert.equal(source.length, before);
+      assert.deepEqual([source.length, loads.length], [before[0], before[1] + 1]);
     });
   }
   stape('Stape: withdrawn during a break, that is a no in the game, and a new yes counts', async ({ player, tab, source }) => {
