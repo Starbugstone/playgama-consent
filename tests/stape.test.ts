@@ -378,6 +378,35 @@ describe('the two windows', () => {
     expect(visit(jar, page, ['', NOW + 1000, NOW, NOW / 1000 + 5]).platform.state).toBe('pending');
   });
 
+  it('with a full storage, too, an ended decision takes the grant along when its string was written anew', () => {
+    const [jar, page] = [{ text: '' }, { localStorage: memory() }];
+    page.localStorage.setItem(GRANTED_KEY, 'a');
+    const s = visit(jar, page, ENDS[2]!);
+    page.localStorage.setItem = () => { throw new Error('full'); };
+    jar.text = jar.text.replace(/euconsent-v2=[^;]*/, `euconsent-v2=${tc({}, { updated: NOW + 1000 }).tcString}`);
+    vi.setSystemTime(NOW + 5000);
+    expect(s.platform.state).toBe('none');
+    expect(page.localStorage.getItem(GRANTED_KEY)).toBeNull();
+  });
+
+  it.each<[string, (text: string) => string]>([
+    ['no string', (text) => text.split('; ').find((c) => c.startsWith('stape_consent='))!],
+    ['a string that was over before it', (text) => text.replace(/euconsent-v2=[^;]*/, `euconsent-v2=${tc({}, { updated: NOW - STRING_LASTS_MS }).tcString}`)],
+  ])('a decision that has ended is noted beside %s', (_, change) => {
+    const [jar, page] = [{ text: '' }, { localStorage: memory() }];
+    visit(jar, page, ENDS[2]!);
+    vi.clearAllTimers(); // that page is closed
+    jar.text = change(jar.text);
+    vi.unstubAllGlobals();
+    vi.setSystemTime(NOW + 5000);
+    const later = stape(ourWindow('granted'), {}, jar, page);
+    later.platform.start();
+    later.arrive();
+    vi.advanceTimersByTime(100);
+    vi.setSystemTime(NOW + 1000);
+    expect(visit(jar, page, ENDS[2]!).platform.state).toBe('pending');
+  });
+
   it('an ended string stays ended beside a decision written anew', () => {
     const [jar, page] = [{ text: '' }, { localStorage: memory() }];
     const s = visit(jar, page, ENDS[0]!);

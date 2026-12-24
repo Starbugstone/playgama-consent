@@ -65,61 +65,76 @@ export function stringIn(tc: TcData, vendors: readonly number[], now: number): '
 const cookies = (): string => document.cookie.split(/; */).filter((c) => /^(stape_consent|euconsent-v2)=/.test(c)).sort().join('; ');
 
 /** With what has ended behind it: a decision by its time, or every string of one date. A clock set back doesn't bring it back, on later
- *  visits neither, nor does the other half written anew. Each has a note of its own, as another tab may be noting a newer one, and the
+ *  visits neither, whatever stands beside it then. Each has a note of its own, as another tab may be noting a newer one, and the
  *  cookies are left alone, as another tab may be writing a newer answer there. A new yes clears the notes with the rest of the host. */
 export const STAPE_ENDED_KEY = 'playgama-consent-stape-ended-';
 
-/** A yes as those cookies keep it, and when each half of it ends. */
+/** One cookie's part of an answer, and when that ends. */
+interface Half {
+  readonly note: string;
+  readonly ends: number;
+  /** Only a decision has it. */
+  readonly timestamp?: number;
+}
+
+/** A yes as those cookies keep it. */
 interface Kept {
   readonly string: string;
   readonly timestamp: number;
-  readonly ends: readonly { readonly note: string; readonly at: number }[];
+  readonly halves: readonly Half[];
 }
 
-/** `stape_consent` is documented as the decision in URL-encoded JSON, with its end in seconds. Null for anything but a whole yes. */
-function keptIn(held: string): Kept | null {
-  const [, string, text] = /^euconsent-v2=([^;]*); stape_consent=([^;]*)$/.exec(held) ?? [];
-  const updated = readTcString(string)?.updated;
-  if (updated === undefined) return null;
+/** `stape_consent` is documented as the decision in URL-encoded JSON, with its end in seconds. */
+function halfIn(cookie: string): Half[] {
+  const value = cookie.slice(cookie.indexOf('=') + 1);
+  if (!cookie.startsWith('stape_consent=')) {
+    const updated = readTcString(value)?.updated;
+    return updated === undefined ? [] : [{ note: `${STAPE_ENDED_KEY}string-${updated}`, ends: updated + STRING_LASTS_MS }];
+  }
   try {
-    const said = JSON.parse(decodeURIComponent(text!)) as StapeDecision & { expires_at?: unknown };
+    const said = JSON.parse(decodeURIComponent(value)) as StapeDecision & { expires_at?: unknown };
     const { timestamp, expires_at: end } = said;
-    if (typeof timestamp !== 'number' || typeof end !== 'number' || decisionIn(said, timestamp) !== 'granted') return null;
-    const stringEnds = updated + STRING_LASTS_MS;
-    if (timestamp >= stringEnds) return null; // a new decision, still beside the string of an old one
-    return {
-      string: string!, timestamp,
-      ends: [
-        { note: `${STAPE_ENDED_KEY}${timestamp}`, at: Math.min(end * 1000, timestamp + STRING_LASTS_MS) },
-        { note: `${STAPE_ENDED_KEY}string-${updated}`, at: stringEnds },
-      ],
-    };
+    if (typeof timestamp !== 'number') return [];
+    const yes = typeof end === 'number' && decisionIn(said, timestamp) === 'granted';
+    return [{ note: `${STAPE_ENDED_KEY}${timestamp}`, ends: yes ? Math.min(end * 1000, timestamp + STRING_LASTS_MS) : Infinity, timestamp }];
   } catch {
-    return null;
+    return [];
   }
 }
+const halvesIn = (held: string): Half[] => held.split('; ').flatMap(halfIn);
 
-function ended(answer: Kept, now: number): boolean {
-  const over = answer.ends.map(({ note, at }) => {
+/** Null for anything but one string beside one yes. */
+function keptIn(held: string): Kept | null {
+  const string = /^euconsent-v2=([^;]*); stape_consent=[^;]*$/.exec(held)?.[1];
+  const halves = halvesIn(held);
+  const timestamp = halves[1]?.timestamp;
+  return string !== undefined && timestamp !== undefined && halves[1]!.ends !== Infinity ? { string, timestamp, halves } : null;
+}
+
+/** Whether one of them is over. Each that is gets its note, also when the other is missing or newer. */
+function ended(halves: readonly Half[], now: number): boolean {
+  return halves.filter((half) => {
     try {
-      if (window.localStorage.getItem(note) !== null) return 'noted';
-      if (now < at) return 'no';
-      window.localStorage.setItem(note, '1');
-      return window.localStorage.getItem(note) === null ? 'not noted' : 'noted'; // some browsers drop a write without a word
+      if (window.localStorage.getItem(half.note) !== null) return true;
+      if (now < half.ends) return false;
+      window.localStorage.setItem(half.note, '1');
+      if (window.localStorage.getItem(half.note) !== null) return true; // some browsers drop a write without a word
     } catch {
-      return 'not noted'; // full or blocked
+      /* full or blocked */
     }
-  });
-  if (over.includes('not noted')) withoutNote(answer);
-  return over.some((it) => it !== 'no');
+    withoutNote(half);
+    return true;
+  }).length > 0;
 }
 
 /** Then the grant goes, so that nothing counts before the host is cleared and the player asked again. If the cookies hold another
  *  answer by now, the ended one can't come back anyway, and a newer yes or no is not to be lost. */
-function withoutNote(answer: Kept): void {
+function withoutNote(half: Half): void {
   try {
-    const kept = keptIn(cookies());
-    if (kept?.timestamp === answer.timestamp && kept.string === answer.string) window.localStorage.removeItem(GRANTED_KEY);
+    const held = halvesIn(cookies());
+    // a string is an answer only beside a decision from its time
+    const counts = half.timestamp !== undefined || held.some(({ timestamp }) => timestamp !== undefined && timestamp < half.ends);
+    if (counts && held.some(({ note }) => note === half.note)) window.localStorage.removeItem(GRANTED_KEY);
   } catch {
     /* blocked: then no grant counts */
   }
@@ -239,7 +254,7 @@ export class StapePlatform implements ConsentPlatform {
     const now = this.now();
     const held = cookies();
     const kept = keptIn(held);
-    const old = kept !== null && ended(kept, now); // looked at first, so that it is noted whatever Stape makes of it
+    const old = ended(halvesIn(held), now); // looked at first, so that it is noted whatever Stape makes of it
     const said = decision ? decisionIn(decision, now) : 'none';
     const string = tc?.eventStatus === 'tcloaded' || tc?.eventStatus === 'useractioncomplete' ? stringIn(tc, this.options.vendors, now) : null;
     this.denied ||= string === 'refused';
@@ -266,7 +281,7 @@ export class StapePlatform implements ConsentPlatform {
   private holds(): boolean {
     const { yes } = this;
     if (!yes || this.lost) return false;
-    const old = ended(yes, this.now());
+    const old = ended(yes.halves, this.now());
     this.lost = old || cookies() !== yes.cookies;
     return !this.lost;
   }
