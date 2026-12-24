@@ -168,8 +168,9 @@ export class StapePlatform implements ConsentPlatform {
     const said = decision ? decisionIn(decision, now) : 'none';
     const string = tc?.eventStatus === 'tcloaded' || tc?.eventStatus === 'useractioncomplete' ? stringIn(tc, this.options.vendors, now) : null;
     if (said === 'refused' || (string === 'refused' && tc!.eventStatus === 'useractioncomplete')) return this.become('refused');
-    if (wasGranted && decision?.source !== 'user') return this.become('refused'); // `reset()`: a withdrawal
-    if (tc?.cmpStatus === 'error' || (wasGranted && tc?.eventStatus === 'cmpuishown')) return this.become('none');
+    // `reset()` is a withdrawal, and it opens the window again. Which of the two is heard first is not documented
+    if (wasGranted && (decision?.source !== 'user' || tc?.eventStatus === 'cmpuishown')) return this.become('refused');
+    if (tc?.cmpStatus === 'error') return this.become('none');
     if (!decision || !tc) return;
     // a decision from before the window came up is not the answer to it
     const answer = decision.source === 'user' && !(this.shown !== null && Number(decision.timestamp) < this.shown) ? said : null;

@@ -60,7 +60,9 @@ describe('what Stape and its string say together', () => {
     ["the publisher's own texts", tc({}, { ownTexts: true }), 'none'],
     ['no list of who was shown', tc({ tcString: tc().tcString!.toString().split('.')[0] }), 'none'],
     ['a vendor who was not shown', tc({}, { seen: [7] }), 'none'],
-    ['a vendor whom the publisher forbids a purpose', tc({}, { rules: forbids(2, 9) }), 'none'],
+    ['a vendor whom the publisher forbids purpose 1', tc({}, { rules: forbids(1, 9) }), 'none'],
+    ['a vendor whom the publisher forbids purpose 2', tc({}, { rules: forbids(2, 9) }), 'none'],
+    ['a vendor whom the publisher forbids purpose 7', tc({}, { rules: forbids(7, 9) }), 'none'],
     ['a restriction for somebody else', tc({}, { rules: forbids(2, 11) }), 'granted'],
     ['a restriction on another purpose', tc({}, { rules: forbids(3, 9) }), 'granted'],
     ['a vendor refused', tc({}, { consents: [7] }), 'refused'],
@@ -186,6 +188,60 @@ describe('the two windows', () => {
     expect([s.platform.state, s.platform.answered]).toEqual(['granted', false]);
   });
 
+  it.each<[string, TcData, Consent]>([
+    ["another platform's string", tc({ eventStatus: 'tcloaded' }, { cmp: 507 }), 'none'],
+    ['a string without a vendor', tc({ eventStatus: 'tcloaded' }, { consents: [7] }), 'refused'],
+    ['a string that counts', tc({ eventStatus: 'tcloaded' }), 'granted'],
+  ])("Stape's yes from an earlier visit, with %s", (_, data, state) => {
+    const s = stape(ourWindow('granted'));
+    s.platform.start();
+    s.arrive();
+    s.on.ready(decided({ timestamp: NOW - 1000 }));
+    s.on.tcf(data);
+    expect(s.platform.state).toBe(state);
+  });
+
+  it('a yes is not a new one when Stape says it had it already, although its window was up', () => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow());
+    s.on.tcf(tc({ eventStatus: 'tcloaded' }));
+    expect([s.platform.state, s.platform.answered]).toEqual(['granted', false]);
+  });
+
+  it('a no that the player did not give in the window is not said to be one', () => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow({ source: 'gpc' }));
+    expect([s.platform.state, s.platform.answered]).toEqual(['refused', false]);
+  });
+
+  it.each([['string', NOW - STRING_LASTS_MS + 5000, NOW], ['decision', NOW, NOW - STRING_LASTS_MS + 5000]])('a yes lasts no longer than its %s', (_, updated, timestamp) => {
+    const s = stape(ourWindow('granted'));
+    s.platform.start();
+    s.arrive();
+    s.on.ready(decided({ timestamp }));
+    s.on.tcf(tc({ eventStatus: 'tcloaded' }, { updated }));
+    expect(s.platform.state).toBe('granted');
+    vi.setSystemTime(NOW + 5000);
+    expect(s.platform.state).toBe('none');
+  });
+
+  it('only the last time that Stape opened its window counts', () => {
+    const s = stape(ourWindow('granted'));
+    s.platform.start();
+    s.arrive();
+    s.on.ready(first);
+    s.on.tcf(tc({ eventStatus: 'cmpuishown' }));
+    vi.advanceTimersByTime(1000);
+    const early = answeredNow();
+    vi.advanceTimersByTime(1000);
+    s.on.tcf(tc({ eventStatus: 'cmpuishown' }));
+    s.on.change(early);
+    s.on.tcf(tc());
+    expect(s.platform.state).toBe('pending');
+  });
+
   it('a yes from before Stape opened its window is not the answer to it', () => {
     const s = stape(ourWindow('granted'));
     s.platform.start();
@@ -285,9 +341,11 @@ describe('the two windows', () => {
     ['the player turns a part off', (s) => s.on.change(answeredNow({ decision: 'partial' })), 'refused'],
     ['Stape is reset', (s) => s.on.ready(first), 'refused'],
     ['the string loses a vendor', (s) => s.on.tcf(tc({}, { consents: [9] })), 'refused'],
-    ['Stape opens its window again', (s) => s.on.tcf(tc({ eventStatus: 'cmpuishown' })), 'none'],
-    ['Stape breaks', (s) => s.on.tcf(tc({ cmpStatus: 'error' })), 'none'],
+    ['Stape opens its window again', (s) => s.on.tcf(tc({ eventStatus: 'cmpuishown' })), 'refused'],
+    ['Stape breaks', (s) => s.on.tcf(tc({ cmpStatus: 'error', eventStatus: undefined })), 'none'],
     ['Stape reports a failure', (s) => s.on.tcf(null, false), 'none'],
+    ['Stape reports a failure with the old data', (s) => s.on.tcf(tc(), false), 'none'],
+    ["the browser's opt-out signal is heard", (s) => s.on.change(answeredNow({ source: 'gpc' })), 'refused'],
     ['the answer about Playgama goes', (s) => s.playgama.say('none'), 'none'],
     ['the player refuses Playgama', (s) => s.playgama.say('refused'), 'refused'],
     ['either answer grows too old', () => vi.setSystemTime(Date.now() + STRING_LASTS_MS), 'none'],

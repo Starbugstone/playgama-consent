@@ -1,7 +1,7 @@
 // Consent strings made up for these tests. They never leave them: nobody's consent is in one.
 export const NOW = Date.UTC(2026, 11, 24);
 
-/** A complete core string for these tests only, naming no vendor and no platform. `tail`: the bits after the fixed part. */
+/** A complete core string for these tests only, naming no vendor unless `tail` does. `tail`: the bits after the fixed part. */
 export function core({ version = 2, updated = NOW, cmp = 0, specific = true, purposes = [1, 2, 7], oneLeftOut = false, ownTexts = false, tail = '0'.repeat(17 + 17 + 12) } = {}): string {
   const bits = [...Array<number>(213).fill(0), ...tail].map(Number);
   while (bits.length % 6) bits.push(0);

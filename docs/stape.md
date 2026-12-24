@@ -47,7 +47,7 @@ One host per game and stage, such as `breaks.my-game.example` for a game on `my-
 | Google partners, GPP, Google Consent Mode, dataLayer events, in-page blocking | off | Nothing here uses them |
 | Categories | none for Playgama, none that is always on besides "necessary" | A category that is always on is not a consent |
 | Enhanced ad blocker protection, Cookie Keeper, Same Origin, loading from Google as a fallback | off | See below |
-| Address of the loader | Stape's own domain, if the platform works from it | A blocker can recognise it, and it can't set cookies for your domain |
+| Address of the loader | Stape's own domain, if the platform works from it | A blocker can recognise it, and its server can't set cookies for your domain. Its script still can, as any script on the page |
 | The snippet's `noscript` part | leave it out | |
 | Tags in both Tag Manager containers | none | The Custom Loader loads the web container too: no analytics, no pixels |
 
@@ -87,9 +87,12 @@ serveFrame({
   means "I know that there are none". While you don't know, don't show an ad.
 - **`notice`** must say, about Playgama: its full company name and privacy policy, each purpose, which data it reads and stores,
   for how long, to whom it passes it on and in which countries, and how to refuse, withdraw and complain. It must also say that
-  Stape's window follows, that Stape keeps each answer for three years with the country and the page's domain, and that a later no in the game
+  Stape's window follows, that Stape logs answers for three years with the country and the page's domain, and that a later no in the game
   removes the number needed to find that entry again. An empty line stops the page from starting.
-- **`patienceMs` in the game** also covers the time that Stape's scripts take to load. Give it about 8000 for `confirm`.
+- **`patienceMs` in the game** is one limit for every silence, and Stape's scripts load again for each question and each break. Set it to about
+  8000. At a break, call `request` early and pass `when`, so that Stape and the SDK are ready before the ad is asked for.
+- **When `vendors` or the companies in Stape's window change**, raise the game's `notice` number too. Otherwise a player with an older yes gets no
+  ad and no new question.
 - **Call `confirm` only when the player has pressed something.** Someone whose blocker stops Stape would otherwise be asked about Playgama
   on every visit.
 
@@ -106,6 +109,7 @@ What counts as a yes from Stape is in the [README](../README.md#with-stape).
 - [ ] The Custom Loader has been accepted, and the settings above are checked on the published configuration.
 - [ ] The host has its certificate, header and `ads.txt`, and Playgama's dashboard lists it as approved.
 - [ ] In Playgama's dashboard, consent comes from your own platform, and automatic interstitials, sticky banners and banner refresh are off.
+- [ ] Playgama has been asked for its test environment, which its policy names. If there is one, use it instead of a real ad.
 - [ ] Nobody but the owner can open the staging game.
 - [ ] The steps below passed, with no ad source connected.
 
@@ -127,7 +131,8 @@ can't be contacted. Open the game with the browser's developer tools on the Netw
    and a `tcString` of at least two parts with a dot between them. The `stape` line has `source: "user"`, `decision: "granted"`, `tcf: true`,
    `model: "blocking-consent"` and no `tcfNarrowed`. `confirm` ends in `granted`. If not, keep these lines: they show why.
 3. In the cookie list, `stape_consent` and `euconsent-v2` have the ad host's full name as their domain without a dot in front, path `/`,
-   `Secure` and `SameSite=Lax`, and `euconsent-v2` holds exactly the `tcString`. No other cookie has appeared, on any domain.
+   `Secure` and `SameSite=Lax`, and `euconsent-v2` holds exactly the `tcString`. `stape_cmp_audit_pending` may be there until Stape's
+   log has the answer. No other cookie has appeared, on any domain. Look in Stape's consent log for the answer: the frame closes so soon that it may not arrive.
 4. The Network tab shows the game, the ad host and Stape. **Anything else, stop.**
 5. Say no in the game. Both cookies are gone, and a new yes asks both questions again.
 6. Do it again and refuse in the first window: nothing from Stape in the Network tab.
@@ -135,14 +140,15 @@ can't be contacted. Open the game with the browser's developer tools on the Netw
 8. Block Stape's address in the Network tab: no ad, and no second try.
 9. With a VPN outside the EU, and with Global Privacy Control on: the question is asked in full, or there is no ad.
 10. Withdraw in another tab, without loading the first one again. Use a source that shows a plain box as its ad. With the box up in the first
-    tab, once say no in the game in a second tab, and once enter `__stapeCmp.reset()` in the console of a second tab's
-    ad host frame. Each time the box goes within seconds. Stape itself doesn't tell tabs that are already open, so the package compares its cookie every second.
+    tab, once say no in the game in a second tab, and once enter `__stapeCmp.reset()` in the console of the ad
+    host's frame in a second tab, with the box up there too. Each time the box goes within seconds. Stape itself doesn't tell tabs that are already open, so the package compares its cookie every second.
 
 Do all of this for one game, and steps 1, 3 and 5 for the others: their hosts share one configuration, which may not cover them all.
 
 ## One real ad, by hand
 
-Playgama documents no sandbox, and says that a staging site can show real ads. So this is a real request.
+Playgama says that a staging site can show real ads, so this is a real request. Its policy says never to click your own ads, and to use "the
+test environment provided by Playgama" for tests. No public page says what that is or how to reach it.
 
 1. One person, one browser, one request per game. No script, no automated browser, no reload.
 2. Connect `PlaygamaSource` on the staging host only. Say yes in the game and accept both windows.

@@ -144,8 +144,8 @@ second whether Stape's `euconsent-v2` cookie still holds the very string of the 
 ten seconds, there is no ad. If one of Stape's cookies is still there after the host was cleared, `forget` fails and no new yes counts.
 That is what happens when Stape is set to keep the answer for all subdomains.
 
-A no in the game removes Stape's cookies without telling Stape, because that would mean loading it once more. Its log of answers therefore
-keeps the yes, and not the withdrawal.
+A no in the game removes Stape's cookies without telling Stape, because that would mean loading it once more. Its log of answers may therefore
+hold the yes, and not the withdrawal.
 
 ## Our own consent window
 
