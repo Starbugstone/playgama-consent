@@ -39,8 +39,11 @@ async function readyAd() {
 }
 
 describe('the frame', () => {
-  it('refuses to share the game\'s origin', () => {
-    expect(() => new BreakFrame({ url: '/breaks', yes: () => 'a', mount: page.mount, patienceMs: 1 })).toThrow('origin');
+  it('refuses to share the game\'s host', () => {
+    // another port is another origin, with the same cookies
+    for (const url of ['/breaks', 'https://game.example:8443/breaks']) {
+      expect(() => new BreakFrame({ url, yes: () => 'a', mount: page.mount, patienceMs: 1 })).toThrow('host of its own');
+    }
   });
 
   it('is never created without a yes', async () => {
@@ -55,7 +58,7 @@ describe('the frame', () => {
   it('gives an ad, shows it, and is gone afterwards', async () => {
     const r = await readyAd();
     expect(r.frame.said).toEqual([
-      expect.objectContaining({ type: 'prepare', yes: 'a' }), expect.objectContaining({ type: 'request' }),
+      expect.objectContaining({ type: 'prepare', yes: 'a' }), expect.objectContaining({ type: 'request' }), expect.objectContaining({ type: 'load' }),
     ]);
     r.show();
     r.frame.hear({ type: 'rendered' });
@@ -77,6 +80,19 @@ describe('the frame', () => {
     now();
     await settle();
     expect(said()).toEqual(['prepare', 'request']);
+  });
+
+  it('lets the host contact the ad service only on a grant, and while the yes still stands', async () => {
+    const r = request();
+    r.frame.hear({ type: 'hello' });
+    r.frame.hear({ type: 'consent', state: 'pending' });
+    await settle();
+    expect(said()).toEqual(['prepare', 'request']);
+    yes = null; // it ended while the host was checking
+    r.frame.hear({ type: 'consent', state: 'granted' });
+    await settle();
+    expect(said()).toEqual(['prepare', 'request']);
+    expect(r.result.ad).toBeNull();
   });
 
   it('listens only to its own frame, origin and job', async () => {

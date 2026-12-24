@@ -31,7 +31,7 @@ export interface Frame {
 /** The game's page. Each frame put on it is recorded, with what the game says to it. */
 export function gamePage(): { frames: Frame[]; mount: (frame: HTMLIFrameElement) => void; listening: () => number; otherTab: () => void } {
   const on = listeners();
-  vi.stubGlobal('window', { ...on, location: { href: `${GAME}/play`, origin: GAME } });
+  vi.stubGlobal('window', { ...on, location: { href: `${GAME}/play`, origin: GAME, hostname: new URL(GAME).hostname } });
   vi.stubGlobal('document', { createElement: () => ({ setAttribute() {}, contentWindow: {}, remove() {} }) });
   const frames: Frame[] = [];
   return {
@@ -68,6 +68,8 @@ export function hostPage(local = memory(), databases = new Map<string, 'free' | 
   said: FromHost[];
   cookies: string[];
   hear(message: ToHost, wrong?: { origin?: string; source?: unknown; id?: string }): void;
+  /** Another tab has changed this host's storage. */
+  otherTab(): void;
 } {
   const on = listeners();
   const said: FromHost[] = [];
@@ -94,6 +96,7 @@ export function hostPage(local = memory(), databases = new Map<string, 'free' | 
   vi.stubGlobal('document', { get cookie() { return 'left=1'; }, set cookie(v: string) { cookies.push(v); } });
   return {
     local, said, cookies,
+    otherTab: () => [...on.storage].forEach((fn) => fn()),
     hear: (message, wrong = {}) => {
       for (const fn of [...on.set]) fn({ source: wrong.source ?? parent, origin: wrong.origin ?? GAME, data: wrap(wrong.id ?? 'job', message) });
     },

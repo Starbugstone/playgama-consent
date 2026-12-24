@@ -41,8 +41,9 @@ const platform = asked.has('own')
 
 const source = {
   accepts: ['own'],
-  prepare(wanted) { if (wanted()) document.cookie = 'stand-in-sdk=1; Path=/'; },
+  prepare(wanted) { console.log('stand-in source: prepare'); if (wanted()) document.cookie = 'stand-in-sdk=1; Path=/'; },
   request(on) {
+    console.log('stand-in source: request');
     setTimeout(() => {
       if (!on.wanted()) return on.none();
       on.ready(() => {

@@ -17,8 +17,8 @@ export interface HostOptions {
   /**
    * The publisher's own rule for who may be offered ads, by age above all. It runs for every job, before the platform.
    * Only `true` goes on: with `false`, `null` (not known) or an error, nobody is asked, nothing is loaded and there is no
-   * ad. `false` also clears what this host holds. There is no default, and this package does not decide or check anyone's
-   * age. A player's word about their age proves nothing.
+   * ad. `false` also clears what this host holds, which ends the ads of other tabs. There is no default, and this package
+   * does not decide or check anyone's age. A player's word about their age proves nothing.
    */
   readonly eligible: () => boolean | null | Promise<boolean | null>;
   readonly platform: ConsentPlatform;
@@ -41,16 +41,21 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
   const say = (message: FromHost): void => window.parent.postMessage(wrap(id, message), gameOrigin);
   /** The player's yes that this frame works for. */
   let yes = '';
-  const allowed = (): boolean => platform.state === 'granted' && grantedFor() === yes;
-  let job: 'confirm' | 'prepare' | null = null;
+  let job: 'confirm' | 'prepare' | 'forget' | null = null;
+  /** The player may be offered ads, and nothing is left from another yes. */
+  let started = false;
+  const allowed = (): boolean => started && platform.state === 'granted' && grantedFor() === yes;
+  let wasAllowed = false;
+  /** The game has confirmed that the yes still stands. */
+  let load = false;
   let requested = false;
   let sent = false;
   let show: (() => void) | null = null;
 
   const proceed = (): void => {
-    if (job !== 'prepare') return;
-    if (platform.state === 'pending') return;
+    if (job !== 'prepare' || !started || platform.state === 'pending') return;
     if (!allowed()) return say({ type: 'none' });
+    if (!load) return;
     source.prepare(allowed);
     if (!requested || sent) return;
     sent = true;
@@ -68,31 +73,41 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
 
   const begin = async (): Promise<void> => {
     const may = await ask(eligible);
-    if (may !== true) {
-      if (may === false) await wipe();
+    // what is left from another yes goes first, so that the platform asks; if it can't go, the player's no still waits
+    const clean = may === false || (may === true && grantedFor() !== yes) ? await wipe() : true;
+    if (may !== true || !clean) {
       say({ type: 'consent', state: 'none' });
       return say({ type: 'none' });
     }
-    // so that the platform asks: a grant for another yes would not count
-    if (grantedFor() !== yes) await wipe();
+    started = true;
+    platform.onChange = () => {
+      if (platform.state === 'granted' && platform.answered && !wasAllowed) remember(yes);
+      wasAllowed ||= allowed();
+      say({ type: 'consent', state: platform.state === 'granted' && !allowed() ? 'none' : platform.state });
+      proceed();
+    };
     platform.start();
   };
+
+  // another tab has cleared this host, or holds a newer answer
+  window.addEventListener('storage', () => {
+    if (wasAllowed && !allowed()) say({ type: 'none' });
+  });
 
   window.addEventListener('message', (e: MessageEvent<unknown>) => {
     if (e.source !== window.parent || e.origin !== gameOrigin) return;
     const message = unwrap<ToHost>(e.data, id);
     if (!message) return;
-    if (message.type === 'forget') {
+    if (message.type === 'forget' && !job) {
+      job = 'forget';
       void wipe().then((done) => say({ type: done ? 'forgotten' : 'none' }));
     } else if ((message.type === 'confirm' || message.type === 'prepare') && !job) {
       job = message.type;
       yes = message.yes;
-      platform.onChange = () => {
-        if (platform.state === 'granted' && platform.answered) remember(yes);
-        say({ type: 'consent', state: platform.state === 'granted' && !allowed() ? 'none' : platform.state });
-        proceed();
-      };
       void begin();
+    } else if (message.type === 'load' && job === 'prepare') {
+      load = true;
+      proceed();
     } else if (message.type === 'request' && job === 'prepare') {
       requested = true;
       proceed();

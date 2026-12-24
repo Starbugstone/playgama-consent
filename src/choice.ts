@@ -16,6 +16,8 @@ export interface ChoiceRecord {
   /** The ids of the purposes accepted. */
   readonly accepted: readonly string[];
   readonly at: number;
+  /** When it ends. A longer `lastsMs` later does not bring it back; a shorter one ends it sooner. */
+  readonly until: number;
   /** The notice: its name, its `noticeDigest`, and the language shown. */
   readonly version: string;
   readonly digest: string;
@@ -28,7 +30,8 @@ export interface ChoiceOptions {
   readonly notice: Notice;
   /** One of the languages in `notice.texts`. */
   readonly language: string;
-  /** How long each answer lasts. There is no `Infinity`: every answer is asked again some day. */
+  /** How long each answer lasts. There is no `Infinity`: every answer is asked again some day. Whole
+   *  milliseconds. */
   readonly lastsMs: Readonly<Record<ChoiceRecord['choice'], number>>;
   readonly now?: () => number;
 }
@@ -41,23 +44,25 @@ export class ChoicePlatform implements ConsentPlatform {
   onChange: () => void = () => {};
   private said: Consent = 'pending';
   private kept: ChoiceRecord | null = null;
+  /** A copy, so that what is shown is what the digest describes. */
+  private readonly options: ChoiceOptions;
 
   /** Throws when the notice has a gap: nobody is asked with half the facts. */
-  constructor(private readonly options: ChoiceOptions) {
-    const { notice, language, lastsMs } = options;
+  constructor(options: ChoiceOptions) {
+    const { notice, language, lastsMs } = (this.options = { ...options, notice: structuredClone(options.notice), lastsMs: { ...options.lastsMs } });
     const gaps = gapsIn(notice);
     if (gaps.length) throw new Error(`The notice is incomplete: ${gaps.join(', ')}`);
     if (!Object.hasOwn(notice.texts, language)) throw new Error(`The notice has no ${language} text`);
-    if (![lastsMs.granted, lastsMs.refused].every((ms) => Number.isFinite(ms) && ms > 0)) throw new Error('Every answer needs an end');
+    if (![lastsMs.granted, lastsMs.refused].every((ms) => Number.isInteger(ms) && ms > 0)) throw new Error('Every answer needs an end');
   }
 
   get state(): Consent {
-    return this.kept && !this.lasts(this.kept) ? 'none' : this.said;
+    return this.kept && !this.stands(this.kept) ? 'none' : this.said;
   }
 
   /** The answer in force, or null. */
   get record(): ChoiceRecord | null {
-    return this.kept && this.state === this.kept.choice ? this.kept : null;
+    return this.kept && this.stands(this.kept) ? this.kept : null;
   }
 
   start(): void {
@@ -65,48 +70,56 @@ export class ChoicePlatform implements ConsentPlatform {
   }
 
   private async run(): Promise<void> {
-    const { notice, language } = this.options;
+    const { notice, language, lastsMs } = this.options;
     const digest = await noticeDigest(notice);
     const old = this.read(digest);
     if (old) return this.become(old.choice, old);
     this.become('asking', null);
     const accepted = await askInWindow(notice, language);
+    const choice = notice.purposes.every((id) => accepted.includes(id)) ? 'granted' : 'refused';
+    const at = this.now();
     const record: ChoiceRecord = {
-      choice: notice.purposes.every((id) => accepted.includes(id)) ? 'granted' : 'refused',
-      accepted: notice.purposes.filter((id) => accepted.includes(id)),
-      at: this.now(), version: notice.version, digest, language, release: VERSION,
+      choice, accepted: notice.purposes.filter((id) => accepted.includes(id)),
+      at, until: at + lastsMs[choice], version: notice.version, digest, language, release: VERSION,
     };
     this.answered = true;
-    // a yes that leaves no record cannot be shown later, so it is not one
-    this.become(this.write(record) || record.choice === 'refused' ? record.choice : 'none', record);
+    try {
+      window.localStorage.setItem(CHOICE_KEY, JSON.stringify(record));
+    } catch {
+      /* full or blocked: then a yes does not stand */
+    }
+    this.become(choice, record);
   }
 
   /** A record that is damaged, too old, from the future or about another text is none, and the player is asked again. */
   private read(digest: string): ChoiceRecord | null {
-    let record: ChoiceRecord | null;
+    const { notice } = this.options;
+    let found: Partial<Record<keyof ChoiceRecord, unknown>> | null;
     try {
-      record = JSON.parse(window.localStorage.getItem(CHOICE_KEY) ?? 'null') as ChoiceRecord | null;
+      found = JSON.parse(stored() ?? 'null') as typeof found;
     } catch {
       return null;
     }
-    if (typeof record !== 'object' || record === null || record.digest !== digest || !Array.isArray(record.accepted)) return null;
-    const all = this.options.notice.purposes.every((id) => record.accepted.includes(id));
-    return record.choice === (all ? 'granted' : 'refused') && this.lasts(record) ? record : null;
+    if (typeof found !== 'object' || found === null) return null;
+    const { choice, accepted, at, until, version, language, release } = found;
+    if (found.digest !== digest || version !== notice.version || !Array.isArray(accepted)) return null;
+    if (typeof language !== 'string' || !Object.hasOwn(notice.texts, language)) return null;
+    if (typeof release !== 'string' || !/^\d+\.\d+\.\d+$/.test(release)) return null;
+    if (typeof at !== 'number' || typeof until !== 'number' || !Number.isInteger(at) || !Number.isInteger(until)) return null;
+    // exactly as this class writes them: known purposes, once each, in the notice's order
+    const known = notice.purposes.filter((id) => accepted.includes(id));
+    if (known.length !== accepted.length || known.some((id, i) => id !== accepted[i])) return null;
+    const meant = known.length === notice.purposes.length ? 'granted' : 'refused';
+    if (choice !== meant) return null;
+    const record: ChoiceRecord = { choice: meant, accepted: known, at, until, version: notice.version, digest, language, release };
+    return this.stands(record) ? record : null;
   }
 
-  private write(record: ChoiceRecord): boolean {
-    try {
-      const text = JSON.stringify(record);
-      window.localStorage.setItem(CHOICE_KEY, text);
-      return window.localStorage.getItem(CHOICE_KEY) === text;
-    } catch {
-      return false;
-    }
-  }
-
-  private lasts({ at, choice }: ChoiceRecord): boolean {
-    const age = this.now() - at;
-    return age >= 0 && age < this.options.lastsMs[choice];
+  /** In time and, for a yes, still what this browser holds: another tab may have cleared it, or have a newer answer. */
+  private stands(record: ChoiceRecord): boolean {
+    const now = this.now();
+    if (now < record.at || now >= Math.min(record.until, record.at + this.options.lastsMs[record.choice])) return false;
+    return record.choice === 'refused' || stored() === JSON.stringify(record);
   }
 
   private now(): number {
@@ -117,5 +130,13 @@ export class ChoicePlatform implements ConsentPlatform {
     this.said = state;
     this.kept = kept;
     this.onChange();
+  }
+}
+
+function stored(): string | null {
+  try {
+    return window.localStorage.getItem(CHOICE_KEY);
+  } catch {
+    return null;
   }
 }

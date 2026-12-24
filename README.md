@@ -64,12 +64,15 @@ const breaks = new BreakFrame({
 Good to know:
 
 - `yes` returns an id that differs for every yes. The ad host counts a grant only if the platform's window asked for that
-  same id there. A no followed by a new yes is therefore always asked in full, even from another tab or after a failed
+  same id there, and clears itself first. If it can't clear itself, there is no question and no ad until it can. A no followed by a new yes is therefore always asked in full, even from another tab or after a failed
   `forget`.
+- The host contacts the ad service only after your game has confirmed that its yes still stands.
 - `request({ signal, when })` checks consent and loads the SDK first, and asks for the ad once `when` resolves.
 - `patienceMs` is the longest silence: a frame that does not load, a platform that shows nothing, an ad that is asked for and
   does not come, or one that is shown and never draws.
 - A no in another tab ends the job here at once, an ad on screen included, as long as the choice is in `localStorage`.
+- While a consent window or an ad is up, make the page behind it `inert` and give the frame the focus, so that a keyboard
+  can't reach the game underneath. `example/game.js` shows one way.
 - `mount` gets `'consent'`, `'break'` or `'forget'`. The frame needs to be on screen and at its final size from the start.
   Moving it in the page loads it again.
 - There is no time limit once the platform's window or an ad is on screen. Draw your own way out next to the frame, and
@@ -98,8 +101,9 @@ serveFrame({
 ```
 
 - **`eligible` is required and has no default.** It is where your approved policy on age goes. Anything but `true` means that
-  nobody is asked, nothing is loaded and there is no ad; `false` also clears what the host holds. It has to answer within
-  `patienceMs`. This package doesn't decide who your game is for, and doesn't check anyone's age: a player's own word about
+  nobody is asked, nothing is loaded and there is no ad; `false` also clears what the host holds and ends
+  what other tabs are doing. The rule runs once per job, so abort a job yourself if your answer changes meanwhile, and
+  when "unknown" should end an earlier one. It has to answer within `patienceMs`. This package doesn't decide who your game is for, and doesn't check anyone's age: a player's own word about
   it proves nothing.
 - **`playgama` is required.** Playgama is not on the IAB vendor list (version 190, 2026-12-17), so a consent string can't
   name it. The answer takes your platform's own call for vendors that you add.
@@ -112,8 +116,9 @@ serveFrame({
 - **Playgama** needs the host registered in its dashboard and the host's own `/ads.txt`. Keep banner refresh and automatic
   interstitials off.
 
-The host stays part of its parent domain, so an ad could still set cookies for that whole domain. Only a separate domain
-name avoids that.
+The host needs a name of its own; another port is not enough, because ports share cookies. It stays part of its parent domain, so
+an ad could still read and set cookies of that whole domain. Keep saves and logins out of such cookies. Only a separate
+domain name avoids it altogether.
 
 ## Our own consent window
 
@@ -138,15 +143,17 @@ is complete and correct is for you to check, with a lawyer if need be.
 - **The window** gives "refuse" and "accept" the same look, size and place, and lets the player choose by purpose with nothing
   ticked. An ad needs every purpose, so leaving one out is a no. Presses in the first half second don't count, because they may
   belong to a double tap in the game.
-- **The record** is stored on the ad host under `playgama-consent-choice`: the answer, the purposes, the time, the notice's
-  version and SHA-256, the language and this package's version. If it can't be stored, there is no consent. `platform.record`
+- **The record** is stored on the ad host under `playgama-consent-choice`: the answer, the purposes, when it was given and when
+  it ends, the notice's version and SHA-256, the language and this package's version. If it can't be stored, there is no
+  consent. A record that isn't exactly as this package writes it is ignored, and one replaced in another tab stops counting. `platform.record`
   returns the answer in force.
-- **It ends** after `lastsMs`, also while the page is open. It also ends when anything in the notice changes, in any language.
+- **It ends** after `lastsMs`, also while the page is open. A longer `lastsMs` later doesn't bring it back. It also ends when anything in the notice changes, in any language.
 - **To withdraw**, the player says no in the game, and `forget` clears the ad host, this record included. A new yes is asked in
   full.
 - **As proof** it has limits. The record sits in the player's browser, where they can change it, and it is gone after a
-  withdrawal. Nothing is sent to you. To show later what players were asked, keep each notice, its `noticeDigest` and dated
-  screenshots of the window.
+  withdrawal. Nothing is sent to you. Dated copies of each notice, its `noticeDigest` and screenshots of the window can show
+  what players were asked. They don't show that one particular player agreed. Whether that is enough is a question for whoever
+  advises you on GDPR.
 
 ## Not verified
 
@@ -170,7 +177,8 @@ BROWSER_CHANNEL= npm run check    # with Playwright's own Chromium
 consent platform.
 
 To release, set the version in `package.json` and `src/version.ts`, merge, and push a tag such as `v0.1.1`. The versions of the game and the ad
-host must match in their first two numbers.
+host must match in their first two numbers: otherwise they don't hear each other, and there is no ad. While you update one after
+the other, players see no ads and `forget` fails until both are done.
 
 ## Licence
 

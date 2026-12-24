@@ -17,7 +17,15 @@ const STYLE = `
 :where(.consent-choice) :where(input) { width: 22px; height: 22px; margin: 0 8px 0 0; vertical-align: -5px; }
 :where(.consent-choice) :where(.answers) { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 20px; border-top: 1px solid #c9c9d2; }
 :where(.consent-choice) :where(button) { flex: 1 1 130px; min-height: 48px; padding: 8px 12px; border: 2px solid #1b1b1f; border-radius: 8px; background: #fff; color: #1b1b1f; font: 700 16px system-ui, sans-serif; cursor: pointer; }
-:where(.consent-choice) :where(button, a, input):focus-visible { outline: 3px solid #0b4fb3; outline-offset: 2px; }`;
+:where(.consent-choice) :where(button, a, input):focus-visible { outline: 3px solid #0b4fb3; outline-offset: 2px; }
+@media (max-height: 600px) {
+  :where(.consent-choice) { font-size: 14px; line-height: 1.35; }
+  :where(.consent-choice) :where(.text) { padding: 10px 14px; }
+  :where(.consent-choice) :where(h1) { margin-bottom: 4px; font-size: 17px; }
+  :where(.consent-choice) :where(p, ul) { margin-bottom: 5px; }
+  :where(.consent-choice) :where(.answers) { gap: 8px; padding: 8px 14px; }
+  :where(.consent-choice) :where(button) { flex-basis: 0; min-height: 44px; padding: 4px 6px; font-size: 14px; }
+}`;
 
 /** The ids of the purposes accepted: none after a refusal. */
 export function askInWindow(notice: Notice, language: string): Promise<readonly string[]> {
@@ -47,11 +55,22 @@ export function askInWindow(notice: Notice, language: string): Promise<readonly 
   const publisher = make('ul');
   publisher.append(link(notice.publisher));
 
+  const who = make('h2', text.recipients);
+  who.id = 'consent-recipients';
+  const jump = make('a', `${text.recipients} (${notice.recipients.length})`);
+  jump.href = '#consent-recipients';
+  jump.addEventListener('click', (e) => {
+    e.preventDefault(); // the address holds the frame's job
+    who.scrollIntoView();
+  });
+  const list = make('p');
+  list.append(jump);
+
   const reading = make('div');
   reading.className = 'text';
   reading.append(
-    title, make('p', text.intro), purposes, make('p', text.needed), make('p', text.refusing), make('p', text.withdrawing),
-    make('h2', text.recipients), companies, make('p', text.data), make('p', text.rights), publisher,
+    title, make('p', text.intro), list, purposes, make('p', text.needed), make('p', text.refusing), make('p', text.withdrawing),
+    who, companies, make('p', text.data), make('p', text.rights), publisher,
   );
   const answers = make('div');
   answers.className = 'answers';
@@ -59,7 +78,6 @@ export function askInWindow(notice: Notice, language: string): Promise<readonly 
   dialog.className = 'consent-choice';
   dialog.lang = language;
   dialog.setAttribute('role', 'dialog');
-  dialog.setAttribute('aria-modal', 'true');
   dialog.setAttribute('aria-label', text.title);
   dialog.append(reading, answers);
 

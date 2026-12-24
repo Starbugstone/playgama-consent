@@ -53,7 +53,7 @@ describe('our own consent window', () => {
     expect(states).toEqual(['asking', 'granted']);
     expect(platform.answered).toBe(true);
     expect(kept()).toEqual({
-      choice: 'granted', accepted: ['store', 'count'], at: 1000, version: '1', digest: await noticeDigest(NOTICE), language: 'fr', release: VERSION,
+      choice: 'granted', accepted: ['store', 'count'], at: 1000, until: 1100, version: '1', digest: await noticeDigest(NOTICE), language: 'fr', release: VERSION,
     });
     expect(platform.record).toEqual(kept());
   });
@@ -98,6 +98,34 @@ describe('our own consent window', () => {
     expect([platform.state, platform.record]).toEqual(['none', null]);
   });
 
+  it('an old answer does not come back when answers later last longer', async () => {
+    await open();
+    now = 1100;
+    const platform = new ChoicePlatform({ notice: NOTICE, language: 'en', lastsMs: { granted: 1e6, refused: 1e6 }, now: () => now });
+    platform.start();
+    await vi.waitFor(() => expect(platform.state).toBe('granted'));
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([['cleared', []], ['answered with a no', []], ['answered with another yes', ['store', 'count']]])('a yes %s in another tab no longer stands here', async (what, accepted) => {
+    const { platform } = await open();
+    if (what === 'cleared') local.clear();
+    else {
+      asked.mockResolvedValue(accepted);
+      await open({ version: '2' });
+    }
+    expect([platform.state, platform.record]).toEqual(['none', null]);
+  });
+
+  it('shows, and records, the notice as it was given, whatever happens to that object later', async () => {
+    const mine = structuredClone(NOTICE) as { texts: { en: { intro: string } } } & Notice;
+    const platform = new ChoicePlatform({ notice: mine, language: 'en', lastsMs: LASTS, now: () => now });
+    platform.start();
+    mine.texts.en.intro = 'Something else';
+    await vi.waitFor(() => expect(platform.state).toBe('granted'));
+    expect(await noticeDigest(asked.mock.calls[0]![0])).toBe(kept().digest);
+  });
+
   it('asks again when a word of the notice changes, in any language, whatever its version says', async () => {
     await open();
     await open({ version: '2' });
@@ -109,7 +137,10 @@ describe('our own consent window', () => {
   it.each([
     ['from the future', { at: 2000 }], ['without a time', { at: null }], ['with a yes nobody gave', { accepted: ['store'] }],
     ['with a no that is a yes', { choice: 'refused' }], ['with an unknown answer', { choice: 'maybe' }], ['without its purposes', { accepted: 'store,count' }],
-    ['of another text', { digest: 'x' }],
+    ['of another text', { digest: 'x' }], ['of another version', { version: '2' }], ['without a version', { version: undefined }],
+    ['in an unknown language', { language: 'de' }], ['without a release', { release: undefined }], ['with a strange time', { at: [1000] }],
+    ['without an end', { until: undefined }], ['with a purpose twice', { accepted: ['store', 'count', 'count'] }],
+    ['with a purpose nobody asked about', { accepted: ['store', 'count', 'other'] }], ['with a word too many', { extra: 1 }],
   ])('a record %s is not one', async (_, change) => {
     await open();
     keep(change);
@@ -142,7 +173,7 @@ describe('our own consent window', () => {
     const make = (change: object) => () => new ChoicePlatform({ notice: NOTICE, language: 'en', lastsMs: LASTS, ...change });
     expect(make({ language: 'de' })).toThrow('de');
     expect(make({ language: 'toString' })).toThrow('toString');
-    for (const granted of [Infinity, NaN, 0, -1]) expect(make({ lastsMs: { granted, refused: 1 } })).toThrow('end');
+    for (const granted of [Infinity, NaN, 0, -1, 1.5]) expect(make({ lastsMs: { granted, refused: 1 } })).toThrow('end');
     expect(make({ notice: { ...NOTICE, recipients: [] } })).toThrow('recipients');
   });
 });

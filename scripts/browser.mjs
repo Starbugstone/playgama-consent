@@ -24,10 +24,12 @@ const serve = async (headers) => {
 };
 
 let game = '';
-const servers = [await serve(() => ({})), await serve(() => ({ 'content-security-policy': `frame-ancestors ${game}; style-src 'self'; script-src 'self'` }))];
+const { version } = JSON.parse(await readFile(`${root}package.json`, 'utf8'));
+const servers = [await serve(() => ({})), await serve(() => ({})), await serve(() => ({ 'content-security-policy': `frame-ancestors ${game}; style-src 'self'; script-src 'self'` }))];
 game = `http://127.0.0.1:${servers[0].address().port}`;
 // another site as well as another port, so cookies are apart too
-const host = `http://localhost:${servers[1].address().port}`;
+const stranger = `http://127.0.0.1:${servers[1].address().port}`;
+const host = `http://localhost:${servers[2].address().port}`;
 
 const channel = process.env.BROWSER_CHANNEL ?? 'chrome';
 const browser = await chromium.launch(channel ? { channel } : {});
@@ -37,7 +39,7 @@ try {
   const outside = [];
   const guard = (route) => {
     const { origin } = new URL(route.request().url());
-    if (origin === game || origin === host) return route.continue();
+    if ([game, host, stranger].includes(origin)) return route.continue();
     outside.push(route.request().url());
     return route.abort();
   };
@@ -162,14 +164,21 @@ try {
     assert.equal(await page.evaluate(() => localStorage.save), 'level 9');
   });
   await step('no other page can frame the ad host', async () => {
-    const got = await page.evaluate((url) => new Promise((done) => {
-      const f = document.createElement('iframe');
-      window.addEventListener('message', () => done('answered'), { once: true });
-      f.src = url;
-      document.body.append(f);
-      setTimeout(() => done('silent'), 700);
-    }), `${host}/breaks.html?game=https%3A%2F%2Fother.example#id`);
-    assert.equal(got, 'silent');
+    // the same frame, told that its parent is the game it may talk to: only the server's policy differs
+    const knock = async (parent) => {
+      const p = await context.newPage();
+      await p.goto(`${parent}/game.html`);
+      const got = await p.evaluate((url) => new Promise((done) => {
+        const f = document.createElement('iframe');
+        window.addEventListener('message', () => done('answered'), { once: true });
+        f.src = url;
+        document.body.append(f);
+        setTimeout(() => done('silent'), 1500);
+      }), `${host}/breaks.html?game=${encodeURIComponent(parent)}#id`);
+      await p.close();
+      return got;
+    };
+    assert.deepEqual(await Promise.all([knock(game), knock(stranger)]), ['answered', 'silent']);
   });
   await step('the in-page stand-ins ask, show and forget', async () => {
     const run = page.evaluate(async () => {
@@ -201,6 +210,9 @@ try {
     const player = await browser.newContext({ viewport: { width: 375, height: 690 } });
     player.setDefaultTimeout(8000);
     await player.route('**/*', guard);
+    /** What the ad source was told to do, in any tab. */
+    const source = [];
+    player.on('console', (m) => { if (m.text().startsWith('stand-in source')) source.push(m.text().split(': ')[1]); });
     const tab = async (extra = '') => {
       const p = await player.newPage();
       await p.goto(`${game}/game.html?host=${encodeURIComponent(`${host}/breaks.html?own&game=${encodeURIComponent(game)}${extra}`)}`);
@@ -218,16 +230,22 @@ try {
         inner: () => p.frames().find((f) => f.url().startsWith(host)),
       };
     };
-    /** What the ad host holds, read from a page of its own. */
+    /** What the ad host holds, read in a frame inside the game, as browsers may keep a top-level page's storage apart. */
     const held = async (work = () => Object.keys(localStorage), arg) => {
       const p = await player.newPage();
-      await p.goto(`${host}/breaks.html`);
-      const value = await p.evaluate(work, arg);
+      await p.goto(`${game}/game.html`);
+      await p.evaluate((url) => new Promise((done) => {
+        const f = document.createElement('iframe');
+        f.onload = done;
+        f.src = url;
+        document.body.append(f);
+      }), `${host}/breaks.html`);
+      const value = await p.frames().find((f) => f.url().startsWith(host)).evaluate(work, arg);
       await p.close();
       return value;
     };
     try {
-      await step(name, () => work({ player, tab, held }));
+      await step(name, () => work({ player, tab, held, source }));
     } finally {
       await player.close();
     }
@@ -255,7 +273,7 @@ try {
         alike: JSON.stringify(refuse.look) === JSON.stringify(accept.look), sameRow: refuse.top === accept.top, tall: refuse.look.height,
         seen: choose.bottom <= innerHeight, sideways: document.documentElement.scrollWidth > innerWidth,
         focus: document.activeElement.tagName, language: document.querySelector('.consent-choice').lang,
-        ticked: document.querySelectorAll('input:checked').length, links: [...document.querySelectorAll('a')].map((a) => `${a.href} ${a.target} ${a.rel}`),
+        ticked: document.querySelectorAll('input:checked').length, links: [...document.querySelectorAll('a[target]')].map((a) => `${a.href} ${a.target} ${a.rel}`),
       };
     });
     assert.deepEqual({ ...looks, tall: looks.tall >= 48 }, {
@@ -263,6 +281,20 @@ try {
       links: ['ads', 'counter', 'games'].map((n) => `https://${n}.example/privacy _blank noopener noreferrer`),
     });
     if (process.env.SHOTS) await t.page.screenshot({ path: `${process.env.SHOTS}/own-window.png` });
+  });
+  own('our window: the keyboard starts in it, does not reach the game behind it, and goes back afterwards', async ({ tab }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.inside.getByRole('dialog').waitFor();
+    const at = () => t.page.evaluate(() => document.activeElement.tagName + document.activeElement.id);
+    assert.equal(await at(), 'IFRAME');
+    for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab', 'Tab', 'Tab']) {
+      await t.page.keyboard.press(key);
+      assert.ok(['IFRAME', 'BODY'].includes(await at()), `${key}: ${await at()}`);
+    }
+    await t.answer('Refuse all');
+    await t.log('no ads');
+    await t.page.waitForFunction(() => document.activeElement.id === 'yes');
   });
   own('our window: a no is one press, and a no in the game too', async ({ tab, held }) => {
     const t = await tab();
@@ -287,7 +319,7 @@ try {
     await t.inside.getByRole('button', { name: 'Save my choice' }).click();
     await t.log('consent: granted');
   });
-  own('our window: a yes leaves a record on the ad host only, and is not asked again', async ({ tab, held }) => {
+  own('our window: a yes leaves a record on the ad host only, and is not asked again', async ({ tab, held, source }) => {
     const t = await tab();
     await t.press('#yes');
     await t.answer('Accept all');
@@ -298,16 +330,18 @@ try {
       return [JSON.parse(localStorage.getItem(key)), await noticeDigest(notice('1'))];
     }, KEY);
     assert.ok(Math.abs(Date.now() - record.at) < 60_000);
-    assert.deepEqual({ ...record, at: 0 }, { choice: 'granted', accepted: ['device', 'measure'], at: 0, version: '1', digest, language: 'en', release: record.release });
+    assert.deepEqual({ ...record, at: 0, until: record.until - record.at }, { choice: 'granted', accepted: ['device', 'measure'], at: 0, until: 180 * 24 * 60 * 60 * 1000, version: '1', digest, language: 'en', release: version });
     assert.deepEqual(await t.page.evaluate(() => Object.keys(localStorage)), ['example-choice']);
+    assert.deepEqual(source, []); // the question alone contacts no ad source
     const later = await tab();
     await later.press('#break');
     await later.inside.getByText('Close').waitFor();
+    assert.ok(source.includes('request')); // so that the empty lists elsewhere mean something
     assert.equal(await later.inner().evaluate(() => typeof window.__tcfapi), 'undefined'); // nobody is told it is a certified platform
     await later.inside.getByText('Close').click();
     await later.log('back in the game');
   });
-  own('our window: a changed notice or an old answer is asked again, and gives no ad meanwhile', async ({ tab, held }) => {
+  own('our window: a changed notice or an old answer is asked again, and gives no ad meanwhile', async ({ tab, held, source }) => {
     const t = await tab();
     await t.press('#yes');
     await t.answer('Accept all');
@@ -318,6 +352,21 @@ try {
     await held((key) => localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), at: Date.now() - 181 * 24 * 60 * 60 * 1000 })), KEY);
     await t.press('#break');
     await t.log('no ad (asking)');
+    assert.deepEqual(source, []);
+  });
+  own('our window: a newer answer in another tab ends an older one that is under way', async ({ tab }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.answer('Accept all');
+    await t.log('consent: granted');
+    await t.press('#break');
+    await t.inside.getByText('Close').waitFor();
+    const other = await tab('&notice=2');
+    const refused = other.page.evaluate(() => breaks.confirm()); // the same yes in the game, which hears nothing of this no
+    await other.answer('Refuse all');
+    assert.equal(await refused, 'refused');
+    await t.log('back in the game');
+    assert.equal(await t.page.locator('iframe').count(), 0);
   });
   own('our window: a no in another tab takes the ad away and leaves no record', async ({ tab, held }) => {
     const t = await tab();
@@ -350,7 +399,7 @@ try {
     await t.log('no ad');
   });
   for (const who of ['no', 'unknown']) {
-    own(`who may see ads is "${who}": no question, no ad, nothing stored`, async ({ tab, held }) => {
+    own(`who may see ads is "${who}": no question, no ad, nothing stored`, async ({ tab, held, source }) => {
       const t = await tab(`&who=${who}`);
       await t.press('#yes');
       await t.log('consent: none');
@@ -358,20 +407,37 @@ try {
       await t.log('no ad');
       assert.deepEqual(await held(), []);
       assert.equal(await held(() => document.cookie), '');
+      assert.deepEqual(source, []);
     });
   }
-  own('our window: fits a small phone in French, under a policy without inline styles', async ({ tab }) => {
+  own('our window: on the smallest phone, in French, every purpose, the effect of a no and the way to the list are in view', async ({ tab }) => {
     const t = await tab('&language=fr');
     await t.page.setViewportSize({ width: 320, height: 480 });
     await t.press('#yes');
     await t.inside.getByRole('dialog').waitFor();
-    const fits = await t.inner().evaluate(() => {
-      const [text, answers] = document.querySelector('.consent-choice').children;
-      return [text.clientHeight, text.scrollHeight > text.clientHeight, answers.getBoundingClientRect().bottom <= innerHeight, document.documentElement.scrollWidth <= innerWidth];
+    const out = await t.inner().evaluate(() => {
+      const answers = document.querySelector('.consent-choice .answers').getBoundingClientRect();
+      const wanted = [...document.querySelectorAll('.consent-choice :is(h1, a[href^="#"], li strong)'), ...document.querySelectorAll('.consent-choice .text > p')].slice(0, 7);
+      return [
+        ...wanted.filter((e) => e.getBoundingClientRect().bottom > answers.top).map((e) => e.textContent),
+        ...(answers.bottom > innerHeight || document.documentElement.scrollWidth > innerWidth ? ['the answers do not fit'] : []),
+      ];
     });
     if (process.env.SHOTS) await t.page.screenshot({ path: `${process.env.SHOTS}/own-small-fr.png` });
-    assert.deepEqual(fits.slice(1), [true, true, true]);
-    assert.ok(fits[0] >= 160, `room to read: ${fits[0]}px`);
+    assert.deepEqual(out, []);
+  });
+  own('a player who may no longer see ads loses the ad on screen in another tab too', async ({ tab, held }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.answer('Accept all');
+    await t.log('consent: granted');
+    await t.press('#break');
+    await t.inside.getByText('Close').waitFor();
+    const other = await tab('&who=no');
+    await other.press('#break');
+    await other.log('no ad');
+    await t.log('back in the game');
+    assert.deepEqual(await held(), []);
   });
   await Promise.all([1, 2, 3].map(async () => { while (journeys.length) await journeys.shift()(); }));
   assert.deepEqual(outside, []);

@@ -38,6 +38,7 @@ async function ready() {
   h.hear({ type: 'prepare', yes: 'a' });
   await settle();
   h.platform.say('granted');
+  h.hear({ type: 'load' });
   h.hear({ type: 'request' });
   const show = vi.fn();
   h.source.asked[0]!.ready(show);
@@ -67,6 +68,7 @@ describe('the ad host', () => {
     h.hear({ type: 'prepare', yes: 'a' });
     h.hear({ type: 'request' });
     await settle();
+    h.hear({ type: 'load' });
     h.platform.say('pending');
     h.platform.say(state);
     expect(h.source.prepared + h.source.asked.length).toBe(0);
@@ -78,6 +80,7 @@ describe('the ad host', () => {
     h.hear({ type: 'confirm', yes: 'a' });
     await settle();
     h.platform.say('granted');
+    h.hear({ type: 'load' });
     h.hear({ type: 'request' });
     h.hear({ type: 'prepare', yes: 'a' });
     await settle();
@@ -85,14 +88,15 @@ describe('the ad host', () => {
     expect(h.platform.starts).toBe(1);
   });
 
-  it('loads the SDK on a yes, and asks for one ad when told to', async () => {
+  it('loads the SDK on a yes that the game confirms, and asks for one ad when told to', async () => {
     const h = serve(agreed());
     h.hear({ type: 'prepare', yes: 'a' });
     await settle();
     h.platform.say('granted');
-    expect(h.source.prepared).toBeGreaterThan(0);
-    expect(h.source.asked).toHaveLength(0);
     h.hear({ type: 'request' });
+    expect(h.source.prepared + h.source.asked.length, 'the game has not confirmed its yes').toBe(0);
+    h.hear({ type: 'load' });
+    expect(h.source.prepared).toBeGreaterThan(0);
     h.hear({ type: 'request' });
     expect(h.source.asked).toHaveLength(1);
     expect(h.source.asked[0]!.wanted()).toBe(true);
@@ -142,14 +146,16 @@ describe('the ad host', () => {
     later.hear({ type: 'prepare', yes: 'b' });
     await settle();
     later.platform.say('granted');
+    later.hear({ type: 'load' });
     expect(later.source.prepared).toBe(1);
     expect(h.local.data.size).toBe(1);
   });
 
   it.each(['confirm', 'prepare'] as const)('a platform that grants a new yes without asking is not believed: %s', async (type) => {
     // it kept an old answer somewhere this host cannot clear: the parent domain, this tab's session, its own servers
-    const h = serve(agreed(), new Map([['open', 'blocked']]));
+    const h = serve(agreed());
     h.hear({ type, yes: 'b' });
+    h.hear({ type: 'load' });
     h.hear({ type: 'request' });
     await settle();
     h.platform.say('granted');
@@ -177,6 +183,7 @@ describe('the ad host', () => {
     now.hear({ type: 'prepare', yes: 'b' });
     await settle();
     now.platform.say('granted');
+    now.hear({ type: 'load' });
     expect(now.source.prepared).toBe(0);
   });
 
@@ -186,6 +193,23 @@ describe('the ad host', () => {
     expect(h.source.asked[0]!.wanted()).toBe(false);
     h.hear({ type: 'show' });
     expect(h.show).not.toHaveBeenCalled();
+  });
+
+  it('when another tab clears this host, a waiting ad is taken away at once', async () => {
+    const h = await ready();
+    h.otherTab(); // something else was stored
+    expect(h.heard().at(-1)).toBe('ready');
+    h.local.clear();
+    h.otherTab();
+    expect(h.heard().at(-1)).toBe('none');
+  });
+
+  it('what is left from another yes and cannot be cleared stops the job', async () => {
+    const h = serve(memory(), new Map([['open', 'blocked']]));
+    h.hear({ type: 'confirm', yes: 'b' });
+    await settle();
+    expect(h.platform.starts).toBe(0);
+    expect(h.heard()).toEqual(['hello', 'none', 'none']);
   });
 
   it('without storage no grant counts', async () => {
@@ -233,7 +257,9 @@ describe('the ad host', () => {
   ])('nobody is asked, and nothing is loaded, when the rule for who may see ads says: %s', async (_, eligible) => {
     for (const type of ['confirm', 'prepare'] as const) {
       const h = serve(agreed(), undefined, eligible);
+      h.platform.state = 'granted'; // even one that remembers a yes at once
       h.hear({ type, yes: 'a' });
+      h.hear({ type: 'load' });
       h.hear({ type: 'request' });
       await settle();
       expect(h.platform.starts + h.source.prepared + h.source.asked.length).toBe(0);
@@ -257,8 +283,12 @@ describe('the ad host', () => {
     const rule = vi.fn(() => new Promise<boolean>((resolve) => { tell = resolve; }));
     const h = serve(agreed(), undefined, rule);
     h.hear({ type: 'prepare', yes: 'a' });
+    h.platform.state = 'granted';
+    h.hear({ type: 'load' });
+    h.hear({ type: 'request' });
+    h.platform.onChange();
     await settle();
-    expect(h.platform.starts).toBe(0);
+    expect(h.platform.starts + h.source.prepared + h.source.asked.length).toBe(0);
     tell(true);
     await settle();
     expect(h.platform.starts).toBe(1);

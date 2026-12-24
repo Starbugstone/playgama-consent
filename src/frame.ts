@@ -39,7 +39,8 @@ export interface BreakFrameOptions {
   /** The player's yes in force: an id that differs for every yes (`StoredPreference.yes`), or null. Read at every step, and
    *  whenever another tab stores something. */
   readonly yes: () => string | null;
-  /** Puts the frame on the page at its final size. Moving it later would load it again. */
+  /** Puts the frame on the page at its final size. Moving it later would load it again. For all but `forget`, make the page
+   *  behind it inert and give the frame the focus, until the job is over. */
   readonly mount: (frame: HTMLIFrameElement, purpose: Purpose) => void;
   /** The longest silence: a frame that does not load, a platform that shows nothing, an ad that is asked for and does not
    *  come, or one that is shown and never draws. */
@@ -51,8 +52,9 @@ export class BreakFrame implements Breaks {
   private current: Line | null = null;
 
   constructor(private readonly options: BreakFrameOptions) {
-    if (new URL(options.url, window.location.href).origin === window.location.origin) {
-      throw new Error('The frame needs an origin of its own');
+    // the name, not only the origin: ports of one host share their cookies
+    if (new URL(options.url, window.location.href).hostname === window.location.hostname) {
+      throw new Error('The frame needs a host of its own');
     }
   }
 
@@ -100,8 +102,10 @@ export class BreakFrame implements Breaks {
             line.wait();
             line.say({ type: 'request' });
           }, () => line.close());
-        } else if (message.type === 'consent') this.consent = message.state;
-        else if (message.type === 'ready') {
+        } else if (message.type === 'consent') {
+          this.consent = message.state;
+          if (message.state === 'granted') line.say({ type: 'load' }); // says nothing if the yes has ended meanwhile
+        } else if (message.type === 'ready') {
           line.stopWaiting();
           resolve({ show });
         }

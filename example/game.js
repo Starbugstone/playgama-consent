@@ -4,6 +4,17 @@ const DAY = 24 * 60 * 60 * 1000;
 const log = (text) => { document.querySelector('#log').textContent = text; };
 const on = (id, work) => document.querySelector(id).addEventListener('click', () => { log(''); void work(); });
 
+// While the frame is up, nothing behind it takes a press or a key. Afterwards the focus goes back to where it was.
+const main = document.querySelector('main');
+let before = null;
+new MutationObserver(() => {
+  const frame = document.querySelector('.outside:not(.forget)');
+  if (Boolean(frame) === main.inert) return;
+  if (frame) before = document.activeElement;
+  main.inert = Boolean(frame);
+  (frame ?? before)?.focus();
+}).observe(document.body, { childList: true });
+
 const preference = new StoredPreference({
   storage: localStorage, key: 'example-choice', notice: 1, lastsMs: { granted: 180 * DAY, denied: 180 * DAY },
 });
