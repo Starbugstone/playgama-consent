@@ -203,6 +203,7 @@ export class StapePlatform implements ConsentPlatform {
       if (playgama.state !== 'granted' || this.watch !== undefined) return;
       this.deadline = this.now() + STAPE_PATIENCE_MS;
       this.watch = setInterval(() => this.look(), LOOK_MS);
+      ended(halvesIn(cookies()), this.now()); // noted even if Stape doesn't come
       try {
         this.options.snippet();
       } catch {
@@ -282,7 +283,7 @@ export class StapePlatform implements ConsentPlatform {
     const { yes } = this;
     if (!yes || this.lost) return false;
     const old = ended(yes.halves, this.now());
-    this.lost = old || cookies() !== yes.cookies;
+    this.lost = old || this.now() < yes.timestamp || cookies() !== yes.cookies; // nor does an answer from the future count
     return !this.lost;
   }
 

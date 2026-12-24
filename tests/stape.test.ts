@@ -430,6 +430,32 @@ describe('the two windows', () => {
     expect([s.platform.state, local.getItem(GRANTED_KEY)]).toEqual(['granted', 'a']);
   });
 
+  it('a yes does not hold while the clock stands before it, nor after that', () => {
+    const s = visit({ text: '' }, { localStorage: memory() }, ['', NOW, NOW, undefined]);
+    expect(s.platform.state).toBe('granted');
+    vi.setSystemTime(NOW - 1);
+    expect(s.platform.state).toBe('none');
+    vi.setSystemTime(NOW + 1);
+    expect(s.platform.state).toBe('none');
+  });
+
+  it.each<[string, () => void]>([
+    ['its snippet fails', () => { throw new Error('blocked'); }],
+    ['its string interface fails', () => { Object.assign(window, { __tcfapi: (_: string, __: number, fn: (t: null, ok: boolean) => void) => fn(null, false) }); }],
+    ['it never comes', () => {}],
+  ])('a decision that has ended is noted although %s', (_, snippet) => {
+    const [jar, page] = [{ text: '' }, { localStorage: memory() }];
+    visit(jar, page, ENDS[2]!);
+    vi.clearAllTimers(); // that page is closed
+    vi.unstubAllGlobals();
+    vi.setSystemTime(NOW + 5000);
+    const later = stape(ourWindow('granted'), { snippet }, jar, page);
+    later.platform.start();
+    vi.clearAllTimers();
+    vi.setSystemTime(NOW + 1000);
+    expect(visit(jar, page, ENDS[2]!).platform.state).toBe('pending');
+  });
+
   it('a yes that another tab has seen end is over here too', () => {
     const [jar, page] = [{ text: '' }, { localStorage: memory() }];
     const s = visit(jar, page, ENDS[2]!);
