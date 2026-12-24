@@ -47,10 +47,14 @@ export interface BreakFrameOptions {
   readonly patienceMs: number;
 }
 
+/** After a silence, breaks go on without a frame for this long: a service that is down must not hold up every one of them. */
+export const QUIET_MS = 10 * 60_000;
+
 export class BreakFrame implements Breaks {
   consent: Consent = 'none';
   private current: Line | null = null;
   private readonly address: string;
+  private quietUntil = 0;
 
   constructor(private readonly options: BreakFrameOptions) {
     this.address = new URL(options.url, window.location.href).href;
@@ -78,6 +82,7 @@ export class BreakFrame implements Breaks {
           else line.close();
         }
       }, () => {
+        if (this.consent === 'granted') this.quietUntil = 0;
         if (this.consent === 'pending' || this.consent === 'asking' || this.options.yes() !== yes) this.consent = 'none';
         resolve(this.consent);
       });
@@ -88,7 +93,7 @@ export class BreakFrame implements Breaks {
     return new Promise((resolve) => {
       const moment = Promise.resolve(when).then(() => true, () => false);
       const yes = this.options.yes();
-      if (yes === null || signal.aborted) return resolve(null);
+      if (yes === null || signal.aborted || Date.now() < this.quietUntil) return resolve(null);
       let asked = false;
       let gone: () => void = () => {};
       let shown: Promise<void> | null = null;
@@ -148,7 +153,7 @@ export class BreakFrame implements Breaks {
     this.current?.close();
     const { mount, patienceMs } = this.options;
     const stands = (): boolean => yes === null || this.options.yes() === yes;
-    return (this.current = new Line(this.address, (frame) => mount(frame, purpose), patienceMs, stands, signal, hear, closed));
+    return (this.current = new Line(this.address, (frame) => mount(frame, purpose), patienceMs, stands, signal, hear, closed, () => { this.quietUntil = Date.now() + QUIET_MS; }));
   }
 }
 
@@ -172,6 +177,7 @@ class Line {
     private readonly signal: AbortSignal | undefined,
     private readonly hear: (message: FromHost) => void,
     private readonly onClose: () => void,
+    private readonly onSilence: () => void,
   ) {
     const address = new URL(url);
     this.origin = address.origin;
@@ -198,7 +204,11 @@ class Line {
   /** Closes unless something is heard that stops the wait. */
   wait(): void {
     clearTimeout(this.timer);
-    if (!this.closed) this.timer = setTimeout(this.close, this.patienceMs);
+    if (this.closed) return;
+    this.timer = setTimeout(() => {
+      this.onSilence();
+      this.close();
+    }, this.patienceMs);
   }
 
   stopWaiting(): void {

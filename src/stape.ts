@@ -59,9 +59,11 @@ export function stringIn(tc: TcData, vendors: readonly number[], now: number): '
   return answer === 'granted' && vendors.every((id) => string.vendor(id) && tc.vendor?.consents?.[id] === true) ? 'granted' : 'refused';
 }
 
-/** Stape still holds this very string: it has not expired, been withdrawn or been replaced, here or in another tab. */
-function kept(string: unknown): boolean {
-  return document.cookie.split(/; */).includes(`euconsent-v2=${string}`);
+/** Stape's two cookies, if they hold this very string: neither has expired or been withdrawn. A partial no may change only the
+ *  first. They are the one sign of what the player did in another tab. */
+function kept(string: unknown): string | null {
+  const both = document.cookie.split(/; */).filter((c) => /^(stape_consent|euconsent-v2)=/.test(c)).sort();
+  return both.length === 2 && both[0] === `euconsent-v2=${string}` ? both.join() : null;
 }
 
 export interface StapePlatformOptions {
@@ -81,8 +83,10 @@ export class StapePlatform implements ConsentPlatform {
   onChange: () => void = () => {};
   /** Stape's part of the answer. */
   private said: Consent = 'pending';
-  /** The string of the yes, and when the yes ends. */
-  private yes: { readonly string: unknown; readonly until: number } | null = null;
+  /** The one yes of this page: its string, the cookies that keep it, and when it ends. */
+  private yes: { readonly string: unknown; readonly cookies: string; readonly until: number } | null = null;
+  /** A string on this page has said no. */
+  private denied = false;
   private decision: StapeDecision | null = null;
   private tc: TcData | null = null;
   /** When Stape's window last came up on this page. */
@@ -111,8 +115,9 @@ export class StapePlatform implements ConsentPlatform {
   get answered(): boolean {
     const { playgama } = this.options;
     if (playgama.state !== 'granted') return playgama.answered;
-    if (this.shown === null || this.decision?.source !== 'user') return false;
-    return this.said === 'refused' || (playgama.answered && this.tc?.eventStatus === 'useractioncomplete');
+    if (this.shown === null) return false;
+    const complete = this.tc?.eventStatus === 'useractioncomplete';
+    return this.said === 'refused' ? complete || this.decision?.source === 'user' : complete && playgama.answered;
   }
 
   start(): void {
@@ -141,7 +146,8 @@ export class StapePlatform implements ConsentPlatform {
       return this.become('none');
     }
     if (this.said === 'pending' && this.now() >= this.deadline) this.become('none');
-    else if (this.said !== 'asking') this.weigh();
+    else if (this.said === 'granted' && !this.holds()) this.become('none');
+    else if (this.said === 'pending') this.weigh();
   }
 
   private listen(): void {
@@ -166,30 +172,35 @@ export class StapePlatform implements ConsentPlatform {
     }
   }
 
-  /** A no from either side counts at once. A yes waits for both, and for the cookie that keeps it. */
+  /** A no from either side counts at once. A yes waits for both, and for the cookies that keep it. */
   private weigh(): void {
-    const { decision, tc } = this;
+    const { decision, tc, yes } = this;
     const now = this.now();
-    const wasGranted = this.said === 'granted';
     const said = decision ? decisionIn(decision, now) : 'none';
     const string = tc?.eventStatus === 'tcloaded' || tc?.eventStatus === 'useractioncomplete' ? stringIn(tc, this.options.vendors, now) : null;
-    if (said === 'refused' || (string === 'refused' && tc!.eventStatus === 'useractioncomplete')) return this.become('refused');
+    this.denied ||= string === 'refused';
+    if (said === 'refused' || (this.denied && (tc!.eventStatus === 'useractioncomplete' || decision?.source === 'user'))) return this.become('refused');
     // `reset()` is a withdrawal, and it opens the window again. Which of the two is heard first is not documented
-    if (wasGranted && (decision?.source !== 'user' || tc?.eventStatus === 'cmpuishown')) return this.become('refused');
-    // a yes that has ended is not renewed, and a window that only informs is not waited for
-    if ((wasGranted && !this.holds()) || (decision && !asks(decision)) || tc?.gdprApplies === false || tc?.cmpStatus === 'error') return this.become('none');
+    if (yes && (decision?.source !== 'user' || tc?.eventStatus === 'cmpuishown')) return this.become('refused');
+    // a window that only informs is not waited for
+    if ((decision && !asks(decision)) || tc?.gdprApplies === false || tc?.cmpStatus === 'error') return this.become('none');
+    // a yes stands as it was given or not at all: it is never paused or renewed
+    if (yes) return said === 'granted' && string === 'granted' && tc!.tcString === yes.string ? undefined : this.become('none');
     if (!decision || !tc) return;
     // a decision from before the window came up is not the answer to it
-    const answer = decision.source === 'user' && !(this.shown !== null && Number(decision.timestamp) < this.shown) ? said : null;
+    const answer = decision.source === 'user' && !(this.shown !== null && Number(decision.timestamp) <= this.shown) ? said : null;
     if (tc.eventStatus === 'cmpuishown' && answer === null) return this.become('asking');
     // one interface may speak before the other: until they agree nothing is granted, and not for long
-    if (!string || !answer || (string === 'granted' && answer === 'granted' && !kept(tc.tcString))) return this.become('pending');
-    this.yes = { string: tc.tcString, until: Math.min(readTcString(tc.tcString)?.updated ?? 0, Number(decision.timestamp)) + STRING_LASTS_MS };
-    this.become(answer === 'granted' ? string : answer);
+    if (!string || !answer) return this.become('pending');
+    if (string === 'none' || answer === 'none') return this.become('none');
+    const cookies = kept(tc.tcString);
+    if (!cookies) return this.become('pending');
+    this.yes = { string: tc.tcString, cookies, until: Math.min(readTcString(tc.tcString)!.updated, Number(decision.timestamp)) + STRING_LASTS_MS };
+    this.become('granted');
   }
 
   private holds(): boolean {
-    return this.yes !== null && this.now() < this.yes.until && kept(this.yes.string);
+    return this.yes !== null && this.now() < this.yes.until && kept(this.yes.string) === this.yes.cookies;
   }
 
   /** For good: nothing that Stape says later brings an ended answer back. */

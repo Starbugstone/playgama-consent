@@ -24,6 +24,10 @@ One host per game and stage, such as `breaks.my-game.example` for a game on `my-
 - **Its own HTTPS certificate** and its own folder on the server, with the ad page, its script and `ads.txt`. Nothing else: no
   login, no save.
 - **This header on the page**, with the game's exact address: `Content-Security-Policy: frame-ancestors https://my-game.example`.
+- **If the host was reserved with a stricter header**, such as `default-src 'none'`, the page needs more: its own script and styles, and the
+  address of Stape's loader. Add an address only when a check shows that it is needed, and none of Playgama's before the last step.
+  Keep `frame-ancestors`. Send plain `http` on to `https`, and `Referrer-Policy: origin`: with `no-referrer`, Playgama may not be able to tell
+  which registered host asks.
 - **`ads.txt` at its root**, with the line that Playgama's dashboard gives, and a `subdomain=` line for the host in the
   `ads.txt` of the root domain.
 - **Registered in Playgama's dashboard.** Playgama asks for each subdomain that requests ads. Whether it goes by the frame's
@@ -42,7 +46,7 @@ One host per game and stage, such as `breaks.my-game.example` for a game on `my-
 | Publisher restrictions, own texts for the purposes | none | |
 | Purposes and vendors offered | only those that the ads need | The player must accept everything that is offered. Each one that isn't needed costs yeses, and offers something untrue |
 | The banner's buttons | refuse and accept with the same size, colour and place | Stape's default makes "accept" stand out, and doesn't check this |
-| Floating settings icon | off | It would lie over the ad, which Playgama's terms forbid. The player changes their mind in the game |
+| Floating settings icon | off | It would lie over the ad, which Playgama's terms forbid. The player changes their mind in the game. Stape's script therefore logs "no consent-withdrawal control found": that is expected |
 | Delete cookies on withdrawal | off | It may also delete local storage, where the package keeps its record |
 | Google partners, GPP, Google Consent Mode, dataLayer events, in-page blocking | off | Nothing here uses them |
 | Categories | none for Playgama, none that is always on besides "necessary" | A category that is always on is not a consent |
@@ -53,13 +57,17 @@ One host per game and stage, such as `breaks.my-game.example` for a game on `my-
 
 **Ad blockers.** Stape's platform needs its Custom Loader, and Stape describes that loader as a way to lessen the effect of ad
 blockers. Whoever runs the site has to decide whether that is acceptable. A player whose blocker stops it gets no window and no ad.
-The package never tries again or another way. If the platform turns out to work
+The package doesn't try to load it another way. If the platform turns out to work
 only through a subdomain of your own, which hides who it is, decide again.
 
 **Quota.** Each load of the platform is at least one request. The package loads it on the ad host only, after a yes about Playgama: once
 for the question and once for each break that asks for an ad. With 10,000 requests a month for all games together, that is at most
 about 300 a day, and probably fewer: the loader's own requests count too. **Above the limit, Stape switches the container off, and it stays off the next month too**, until someone pays. Leave
-automatic upgrades off. The game then goes on without ads: no window, no error, nothing to press. So watch the count, and don't open this
+automatic upgrades off. ([Stape's answer on this](https://stape.io/helpdesk/knowledgebase/will-requests-be-renewed-in-the-next-billing-period-if-exceed-the-free-plan-limit).)
+
+**When Stape is off, or doesn't load,** the game goes on without ads. The first break waits in vain for `patienceMs`, behind an empty frame. The
+next ten minutes of breaks don't wait at all, then one tries again. A player who says yes still gets the window about Playgama, then
+the same wait, and no ad. So watch the count, and don't open this
 to all players on the free plan.
 
 **Several games.** The free plan has one platform per container. Its scope setting "This subdomain only" is described as a separate choice on each
@@ -93,8 +101,8 @@ serveFrame({
   removes the number needed to find that entry again. An empty line stops the page from starting.
 - **`patienceMs` in the game** is one limit for every silence, and Stape's scripts load again for each question and each break. Set it to about
   8000: whichever is shorter, that or the package's own ten seconds for Stape, ends the wait. At a break, call `request` early and pass `when`, so that Stape and the SDK are ready before the ad is asked for.
-- **When `vendors` or the companies in Stape's window change**, raise the game's `notice` number too. Otherwise a player with an older yes gets no
-  ad and no new question.
+- **When `vendors` or the companies in Stape's window change**, raise the game's `notice` number too. Nothing else asks again: a player with an older
+  yes gets no ad when a company was added, and keeps seeing ads on the old answer when one was removed.
 - **Call `confirm` only when the player has pressed something.** Someone whose blocker stops Stape would otherwise be asked about Playgama
   on every visit.
 
@@ -162,11 +170,13 @@ can't be contacted. Open the game with the browser's developer tools on the Netw
 5. Say no in the game. Both cookies are gone, and a new yes asks both questions again.
 6. Do it again and refuse in the first window: nothing from Stape in the Network tab.
 7. Do it again and refuse in Stape's window, then with one purpose off, then with one vendor off: each time a no in the game.
-8. Block Stape's address in the Network tab: no ad, and no second try.
+8. Block Stape's address in the Network tab: the first break waits for `patienceMs` and gives no ad, and the next one goes straight on.
 9. With a VPN outside the EU, and with Global Privacy Control on: the question is asked in full, or there is no ad.
 10. Withdraw in another tab, without loading the first one again. Use a source that shows a plain box as its ad. With the box up in the first
     tab, once say no in the game in a second tab, and once enter `__stapeCmp.reset()` in the console of the ad
-    host's frame in a second tab, with the box up there too. Each time the box goes within seconds. Stape itself doesn't tell tabs that are already open, so the package compares its cookie every second.
+    host's frame in a second tab, with the box up there too. Each time the box goes within seconds. Stape itself doesn't tell tabs that are already open, so the package looks at its two cookies all the time.
+    Then once more with only the first tab open, deleting `stape_consent` and `euconsent-v2` of the ad host by hand in the cookie list. The
+    tab where you entered `reset()` has a no in the game afterwards, and a new yes asks both questions again.
 
 Do all of this for one game, and steps 1, 3 and 5 for the others: their hosts share one configuration, which may not cover them all.
 

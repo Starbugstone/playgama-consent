@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BreakFrame, type Interstitial } from '../src/frame';
+import { BreakFrame, QUIET_MS, type Interstitial } from '../src/frame';
 import { HOST, gamePage, settle } from './world';
 
 let page: ReturnType<typeof gamePage>;
@@ -241,6 +241,7 @@ describe('the frame', () => {
     await vi.advanceTimersByTimeAsync(PATIENCE);
     expect(silent.result.ad).toBeNull();
 
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
     const quiet = request();
     quiet.frame.hear({ type: 'hello' });
     await settle();
@@ -248,6 +249,7 @@ describe('the frame', () => {
     await vi.advanceTimersByTimeAsync(PATIENCE);
     expect(quiet.result.ad).toBeNull();
 
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
     const r = await readyAd();
     await vi.advanceTimersByTimeAsync(PATIENCE * 2); // the game may take its time
     r.show();
@@ -255,6 +257,38 @@ describe('the frame', () => {
     expect(r.shown).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(r.shown).toHaveBeenCalledOnce();
+  });
+
+  it('after a silence the next breaks do not wait, until some time has passed or the player confirms', async () => {
+    const next = async (): Promise<number> => {
+      const before = page.frames.length;
+      const r = request();
+      await settle();
+      if (page.frames.length === before) expect(r.result.ad).toBeNull();
+      r.abort.abort();
+      return page.frames.length - before;
+    };
+    request();
+    await vi.advanceTimersByTimeAsync(PATIENCE);
+    expect(await next()).toBe(0);
+    await vi.advanceTimersByTimeAsync(QUIET_MS - 1);
+    expect(await next()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await next()).toBe(1);
+
+    void breaks.confirm(); // a press may always ask, and its silence counts as well
+    await vi.advanceTimersByTimeAsync(PATIENCE);
+    expect(await next()).toBe(0);
+    void breaks.confirm();
+    const frame = page.frames.at(-1)!;
+    frame.hear({ type: 'hello' });
+    frame.hear({ type: 'consent', state: 'granted', grant: 1 });
+    expect(await next()).toBe(1);
+
+    const empty = request();
+    empty.frame.hear({ type: 'hello' });
+    empty.frame.hear({ type: 'none' });
+    expect(await next(), 'no ad this time is not a silence').toBe(1);
   });
 
   it('a new job ends the one before', async () => {

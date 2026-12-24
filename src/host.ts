@@ -8,7 +8,7 @@ import { unwrap, wrap, type FromHost, type ToHost } from './protocol';
 export { PlaygamaSource, type AdEvents, type AdSource, type PlaygamaOptions } from './playgama';
 export type { ConsentPlatform, Signal } from './platform';
 export type { Consent } from './protocol';
-export { STAPE_COOKIES, STAPE_PATIENCE_MS, StapePlatform, type StapePlatformOptions } from './stape';
+export { STAPE_PATIENCE_MS, StapePlatform, type StapePlatformOptions } from './stape';
 export { PURPOSES, STRING_LASTS_MS, TcfPlatform, type TcData, type TcfApi, type TcfPlatformOptions } from './tcf';
 
 export interface HostOptions {
@@ -236,6 +236,7 @@ async function wipe(own: readonly string[] = []): Promise<boolean> {
       removal.onerror = removal.onblocked = () => resolve(false); // another tab still has it open
     })));
     // last, as another tab may have written meanwhile
+    if (window.localStorage.length || window.sessionStorage.length) return false;
     return removed.every(Boolean) && !document.cookie.split(';').some((pair) => own.includes(pair.split('=')[0]!.trim()));
   } catch {
     return false;

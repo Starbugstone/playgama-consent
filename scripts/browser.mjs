@@ -609,7 +609,11 @@ try {
           await p.waitForTimeout(600);
           await inside.getByRole('button', { name: label }).click();
         },
-        theirs: (label) => inside.getByText(label, { exact: true }).click(),
+        // once the game has heard that the window is up: a machine can answer before that, a person can't
+        theirs: async (label) => {
+          await p.waitForFunction(() => breaks.consent === 'asking');
+          await inside.getByText(label, { exact: true }).click();
+        },
       };
     };
     await work({ player, tab, source, loads });
@@ -669,6 +673,12 @@ try {
   const elsewhere = {
     'reset through Stape': (frame) => frame.evaluate(() => __stapeCmp.reset()),
     'a no given to Stape': (frame) => frame.evaluate(() => __stapeCmp.reject()),
+    'a part refused in Stape, with the same string': (frame) => frame.evaluate(() => {
+      const [, value] = document.cookie.match(/stape_consent=([^;]*)/);
+      const { decision, choice } = JSON.parse(decodeURIComponent(value));
+      const next = { decision: { ...decision, decision: 'partial', timestamp: Date.now() }, choice };
+      document.cookie = `stape_consent=${encodeURIComponent(JSON.stringify(next))}; Path=/; SameSite=Lax; Max-Age=3600`;
+    }),
     'its cookies gone, with nothing of ours running there': (frame) => frame.evaluate(() => {
       for (const name of ['stape_consent', 'euconsent-v2']) document.cookie = `${name}=; Path=/; Max-Age=0`;
     }),
@@ -704,6 +714,42 @@ try {
       assert.equal(source.length, before);
     });
   }
+  stape('Stape: withdrawn during a break, that is a no in the game, and a new yes counts', async ({ player, tab, source }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+    await t.press('#break');
+    await t.inside.getByText('Close').waitFor();
+    await t.page.frames().find((f) => f.url().startsWith(nearHost)).evaluate(() => __stapeCmp.reset());
+    await t.log('no ads');
+    assert.equal(await t.page.evaluate(() => preference.answer.choice), 'denied');
+    assert.deepEqual(await cookies(player), []);
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+    await t.press('#break');
+    await t.inside.getByText('Close').waitFor();
+    assert.equal(source.length, 4);
+  });
+  stape('Stape: when it is down, one break waits and the next ones go straight on', async ({ player, tab, source }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+    await player.route('**/fake-stape.js*', (route) => route.abort());
+    await t.press('#break');
+    await t.log('no ad');
+    const from = Date.now();
+    await t.press('#break');
+    await t.log('no ad');
+    assert.ok(Date.now() - from < 1000);
+    assert.equal(await t.page.locator('iframe').count(), 0);
+    assert.deepEqual(source, []);
+  });
   stape('Stape: set to all subdomains, a withdrawal is not said to be done, and no later yes counts', async ({ tab, source }) => {
     const t = await tab('&all');
     await t.press('#yes');

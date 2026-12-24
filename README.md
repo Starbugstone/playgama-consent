@@ -56,7 +56,8 @@ const breaks = new BreakFrame({
    `'refused'`, record that as a no in your game too.
 3. **At a break**, `const ad = await breaks.request({ signal })`, then `await ad?.show()`. `null` means no ad, whatever the
    reason. Abort the signal when the player moves on. If `breaks.consent` is `'asking'` afterwards, the platform needs to ask
-   again: call `confirm` at the next quiet moment.
+   again: call `confirm` at the next quiet moment. If it is `'refused'`, also after `show`, the player has withdrawn at the platform:
+   record that as a no, as in step 4. Otherwise their next yes there could not count.
 4. **After a no**, `if (preference.leftovers && await breaks.forget()) preference.cleared()`. If that fails, try again on a
    later visit.
 
@@ -76,6 +77,8 @@ Good to know:
 - `patienceMs` is the longest silence: a frame that does not load, an `eligible` rule or a platform that says nothing, an ad that
   is asked for and does not come, or one that is shown and never draws. Once consent is confirmed, `when` may take as long as
   it likes.
+- After such a silence, `request` returns `null` at once for ten minutes, or until a `confirm` succeeds. A service that is down holds up
+  one break, not all of them.
 - A no in another tab ends the job here at once, an ad on screen included, as long as the choice is in `localStorage`.
 - While a consent window or an ad is up, make the page behind it `inert` and give the frame the focus, so that a keyboard
   can't reach the game underneath. `example/game.js` shows one way.

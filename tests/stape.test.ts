@@ -97,13 +97,20 @@ describe('the two windows', () => {
     const platform = new StapePlatform({ snippet, vendors: [7, 9], playgama, ...options });
     const states: Consent[] = [];
     platform.onChange = () => { if (states.at(-1) !== platform.state) states.push(platform.state); };
+    /** As Stape keeps its answers. */
+    const keep = (name: string, value: unknown): void => {
+      jar.text = [...jar.text.split('; ').filter((c) => c && !c.startsWith(`${name}=`)), `${name}=${value}`].join('; ');
+    };
     const arrive = ({ stape = true, tcf = true } = {}): void => {
       if (stape) Object.assign(window, {
-        __stapeCmp: { on: (event: 'ready' | 'change', fn: Hear['ready']) => { on[event] = fn; } },
+        __stapeCmp: { on: (event: 'ready' | 'change', fn: Hear['ready']) => { on[event] = (d) => {
+          if (d.source === 'user') keep('stape_consent', JSON.stringify(d));
+          fn(d);
+        }; } },
       });
       if (tcf) Object.assign(window, {
         __tcfapi: (command: string, version: number, fn: Hear['tcf']) => { if (command === 'addEventListener' && version === 2) on.tcf = (t, ok = true) => {
-          if (t?.eventStatus !== 'cmpuishown') jar.text = `other=1; euconsent-v2=${t?.tcString}`; // as Stape keeps it
+          if (t?.eventStatus !== 'cmpuishown') keep('euconsent-v2', t?.tcString);
           fn(t, ok);
         }; },
       });
@@ -170,6 +177,52 @@ describe('the two windows', () => {
     s.on.change(answeredNow());
     s.on.tcf(tc());
     expect(s.platform.state, 'nothing brings it back').toBe('refused');
+  });
+
+  it.each<[string, StapeDecision, TcData]>([
+    ['a decision with a date to come', { timestamp: NOW * 2 }, {}],
+    ['a word for the decision that is not in the documents', { decision: 'maybe' }, {}],
+    ['a failure', {}, { cmpStatus: 'error', eventStatus: undefined }],
+  ])('%s is not an answer, before a yes or after it', (_, more, data) => {
+    for (const before of [true, false]) {
+      vi.stubGlobal('window', {});
+      const s = stape();
+      s.ask();
+      if (!before) { s.on.change(answeredNow()); s.on.tcf(tc()); }
+      const { text } = s.jar;
+      if (!before) Object.defineProperty(s.jar, 'text', { get: () => text, set: () => {} });
+      s.on.change(answeredNow(more));
+      s.on.tcf(tc(data));
+      expect(s.platform.state).toBe('none');
+    }
+  });
+
+  it('a string that the cookie does not hold is not a yes', () => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow());
+    Object.defineProperty(s.jar, 'text', { get: () => 'euconsent-v2=another; stape_consent=1', set: () => {} });
+    s.on.tcf(tc());
+    vi.advanceTimersByTime(STAPE_PATIENCE_MS);
+    expect(s.platform.state).toBe('none');
+  });
+
+  it('a string that says no before the decision does is the player\'s no too', () => {
+    const s = stape();
+    s.ask();
+    s.on.tcf(tc({}, { consents: [7] }));
+    expect([s.platform.state, s.platform.answered]).toEqual(['refused', true]);
+  });
+
+  it('waits for the rest of an answer from the moment it is given, not from when it asked', () => {
+    const s = stape();
+    s.ask();
+    vi.advanceTimersByTime(STAPE_PATIENCE_MS * 10);
+    s.on.change(answeredNow());
+    vi.advanceTimersByTime(STAPE_PATIENCE_MS - 200);
+    expect(s.platform.state).toBe('pending');
+    s.on.tcf(tc());
+    expect(s.platform.state).toBe('granted');
   });
 
   it('says each thing once, however long it stays so', () => {
@@ -265,6 +318,55 @@ describe('the two windows', () => {
     expect(s.platform.state).toBe('none');
   });
 
+  it.each<[string, (s: ReturnType<typeof stape>) => void]>([
+    ['its cookies go', (s) => { s.jar.text = ''; }],
+    ['it grows too old', () => vi.setSystemTime(NOW + STRING_LASTS_MS)],
+    ['nothing else happens', () => {}],
+  ])('a yes is not picked up again after Stape has started over and %s', (_, happen) => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow());
+    s.on.tcf(tc());
+    s.on.tcf(tc({ eventStatus: undefined, cmpStatus: 'loading' }));
+    expect(s.platform.state).toBe('none');
+    happen(s);
+    s.on.tcf(tc({}, { updated: Date.now() }));
+    s.on.change(answeredNow());
+    expect(s.platform.state).toBe('none');
+  });
+
+  it('another string that Stape reports does not carry a yes on', () => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow());
+    s.on.tcf(tc());
+    const { text } = s.jar;
+    Object.defineProperty(s.jar, 'text', { get: () => text, set: () => {} });
+    s.on.tcf(tc({}, { updated: NOW - 1000 }));
+    expect(s.platform.state).toBe('none');
+  });
+
+  it('a no in a string from before the decision is not talked over by a later yes', () => {
+    const s = stape(ourWindow('granted'));
+    s.platform.start();
+    s.arrive();
+    s.on.tcf(tc({ eventStatus: 'tcloaded' }, { consents: [7] }));
+    expect(s.platform.state).toBe('pending');
+    s.on.tcf(tc({ eventStatus: 'tcloaded' }));
+    s.on.ready(decided());
+    expect(s.platform.state).toBe('refused');
+  });
+
+  it('a decision made at the moment the window came up is not the answer to it', () => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow());
+    s.on.tcf(tc({ eventStatus: 'cmpuishown' }));
+    s.on.tcf(tc());
+    vi.advanceTimersByTime(STAPE_PATIENCE_MS);
+    expect(s.platform.state).toBe('none');
+  });
+
   it('keeps the vendors it was started with', () => {
     const vendors = [7, 9];
     const s = stape(undefined, { vendors });
@@ -284,7 +386,8 @@ describe('the two windows', () => {
     s.platform.start();
     s.arrive();
     s.on.ready(decided({ source: 'implied', decision: 'denied', ...more }));
-    s.on.tcf(tc({ eventStatus: 'cmpuishown', ...data }));
+    // the first two are known before the standard interface has said a word
+    if (Object.keys(data).length) s.on.tcf(tc({ eventStatus: 'cmpuishown', ...data }));
     expect(s.platform.state).toBe('none');
   });
 
@@ -332,20 +435,21 @@ describe('the two windows', () => {
     expect(s.platform.state).toBe('refused');
   });
 
-  it('a yes waits for the cookie that keeps it', () => {
+  it.each([['string', 'stape_consent=1'], ['decision', `euconsent-v2=${tc().tcString}`]])('a yes waits for the cookie that keeps its %s', (_, before) => {
     const s = stape();
     s.ask();
     s.on.change(answeredNow());
-    let text = '';
+    let text = before;
     Object.defineProperty(s.jar, 'text', { get: () => text, set: () => {} });
     s.on.tcf(tc());
     expect(s.platform.state).toBe('pending');
-    text = `euconsent-v2=${tc().tcString}`;
+    text = `euconsent-v2=${tc().tcString}; stape_consent=1`;
     vi.advanceTimersByTime(100);
     expect(s.platform.state).toBe('granted');
   });
 
-  it.each(['', 'euconsent-v2=another', 'stape_consent=1'])('a yes ends without a word from Stape when another tab leaves "%s"', (text) => {
+  it.each(['', 'euconsent-v2=another; stape_consent=1', 'stape_consent=1', `euconsent-v2=${tc().tcString}`, `euconsent-v2=${tc().tcString}; stape_consent=partial`,
+    `euconsent-v2=${tc().tcString}; stape_consent=1; stape_consent=2`])('a yes ends without a word from Stape when another tab leaves "%s"', (text) => {
     const s = stape();
     s.ask();
     s.on.change(answeredNow());
@@ -372,14 +476,14 @@ describe('the two windows', () => {
     ['no decision comes', (s) => { s.arrive(); s.on.tcf(tc({ eventStatus: 'cmpuishown' })); }],
     ['the string comes without the player having answered', (s) => { s.arrive(); s.on.ready(first); s.on.tcf(tc()); }],
     ['the cookie is never written', (s) => { s.arrive(); s.on.ready(decided({ timestamp: NOW })); Object.defineProperty(s.jar, 'text', { get: () => '', set: () => {} }); s.on.tcf(tc()); }],
-    ['the string never follows the decision', (s) => { s.arrive(); s.on.ready(first); s.on.tcf(tc({ eventStatus: 'cmpuishown' })); s.on.change(answeredNow()); }],
+    ['the string never follows the decision', (s) => { s.arrive(); s.on.ready(first); s.on.tcf(tc({ eventStatus: 'cmpuishown' })); vi.advanceTimersByTime(1); s.on.change(answeredNow()); }],
   ])('gives up after a while when %s', (_, happen) => {
     const s = stape();
     s.platform.start();
     s.playgama.say('granted');
     happen(s);
     expect(s.platform.state).toBe('pending');
-    vi.advanceTimersByTime(STAPE_PATIENCE_MS);
+    vi.advanceTimersByTime(STAPE_PATIENCE_MS + 100);
     expect(s.platform.state).toBe('none');
     s.arrive();
     s.on.change?.(answeredNow());
@@ -462,6 +566,7 @@ describe('the two windows', () => {
       h.arrive();
       h.on.ready(first);
       h.on.tcf(tc({ eventStatus: 'cmpuishown' }));
+      vi.advanceTimersByTime(1);
       h.on.change(answeredNow());
       h.on.tcf(tc());
       expect(h.page.said.at(-1)).toMatchObject({ type: 'consent', state: 'granted', grant: 1 });
@@ -502,6 +607,14 @@ describe('the two windows', () => {
       jar.text = 'stape_consent=1';
       await settle();
       expect(databases.size).toBe(0);
+      expect(page.said.at(-1)).toMatchObject({ type: 'none' });
+    });
+
+    it('says so too when another tab answers about Playgama meanwhile', async () => {
+      const { page } = serve(undefined, new Map<string, 'free' | 'blocked'>([['ads', 'free']]));
+      page.hear({ type: 'forget' });
+      page.local.setItem('playgama-consent-choice', 'from another tab');
+      await settle();
       expect(page.said.at(-1)).toMatchObject({ type: 'none' });
     });
 
