@@ -7,7 +7,7 @@ import type { Consent } from './protocol';
 import { readTcString } from './tc-string';
 import { PURPOSES, STRING_LASTS_MS, answerIn, type TcData, type TcfApi } from './tcf';
 
-export const STAPE_CMP_ID = 506;
+const STAPE_CMP_ID = 506;
 
 /** What Stape keeps in this browser. If one is still there after the host was cleared, the platform is set to "All
  *  subdomains": then an answer given elsewhere could count here, and a withdrawal could not remove it. */
@@ -40,10 +40,13 @@ export function decisionIn(said: StapeDecision, now: number): 'granted' | 'refus
   if (said.source === 'gpc') return 'refused';
   if (said.source !== 'user') return 'none';
   if (said.decision === 'denied' || said.decision === 'partial' || said.tcfNarrowed !== undefined) return 'refused';
-  if (said.decision !== 'granted' || said.tcf !== true || said.model !== 'blocking-consent') return 'none';
+  if (said.decision !== 'granted' || !asks(said)) return 'none';
   const { timestamp } = said;
   return typeof timestamp === 'number' && timestamp <= now && now - timestamp < STRING_LASTS_MS ? 'granted' : 'none';
 }
+
+/** Stape is set to ask under TCF and to wait for the answer. Anything else only informs, or allows by default. */
+const asks = (said: StapeDecision): boolean => said.tcf === true && said.model === 'blocking-consent';
 
 /** What Stape's consent string and the data beside it say. */
 export function stringIn(tc: TcData, vendors: readonly number[], now: number): 'granted' | 'refused' | 'none' {
@@ -57,8 +60,8 @@ export function stringIn(tc: TcData, vendors: readonly number[], now: number): '
 }
 
 /** Stape still holds this very string: it has not expired, been withdrawn or been replaced, here or in another tab. */
-function kept(tc: TcData): boolean {
-  return document.cookie.split(/; */).includes(`euconsent-v2=${tc.tcString}`);
+function kept(string: unknown): boolean {
+  return document.cookie.split(/; */).includes(`euconsent-v2=${string}`);
 }
 
 export interface StapePlatformOptions {
@@ -78,7 +81,8 @@ export class StapePlatform implements ConsentPlatform {
   onChange: () => void = () => {};
   /** Stape's part of the answer. */
   private said: Consent = 'pending';
-  private until = 0;
+  /** The string of the yes, and when the yes ends. */
+  private yes: { readonly string: unknown; readonly until: number } | null = null;
   private decision: StapeDecision | null = null;
   private tc: TcData | null = null;
   /** When Stape's window last came up on this page. */
@@ -88,16 +92,19 @@ export class StapePlatform implements ConsentPlatform {
   private watch: ReturnType<typeof setInterval> | undefined;
   private hears = { stape: false, tcf: false };
 
-  constructor(private readonly options: StapePlatformOptions) {
+  private readonly options: StapePlatformOptions;
+
+  constructor(options: StapePlatformOptions) {
     const { vendors, playgama } = options;
     if (!Array.isArray(vendors) || !vendors.every((id) => Number.isInteger(id) && id > 0)) throw new Error('A list of vendors by IAB number is needed');
     if (playgama?.signal !== 'own') throw new Error('Playgama needs a consent of its own');
+    this.options = { ...options, vendors: [...vendors] };
   }
 
   get state(): Consent {
     const first = this.options.playgama.state;
     if (first !== 'granted') return first;
-    return this.said === 'granted' && (this.now() >= this.until || !kept(this.tc!)) ? 'none' : this.said;
+    return this.said === 'granted' && !this.holds() ? 'none' : this.said;
   }
 
   /** A yes needs both answers from this page; a no is one, whichever window it was given in. */
@@ -133,9 +140,8 @@ export class StapePlatform implements ConsentPlatform {
     } catch {
       return this.become('none');
     }
-    if (this.said !== 'pending') return;
-    if (this.now() >= this.deadline) this.become('none');
-    else this.weigh();
+    if (this.said === 'pending' && this.now() >= this.deadline) this.become('none');
+    else if (this.said !== 'asking') this.weigh();
   }
 
   private listen(): void {
@@ -170,15 +176,20 @@ export class StapePlatform implements ConsentPlatform {
     if (said === 'refused' || (string === 'refused' && tc!.eventStatus === 'useractioncomplete')) return this.become('refused');
     // `reset()` is a withdrawal, and it opens the window again. Which of the two is heard first is not documented
     if (wasGranted && (decision?.source !== 'user' || tc?.eventStatus === 'cmpuishown')) return this.become('refused');
-    if (tc?.cmpStatus === 'error') return this.become('none');
+    // a yes that has ended is not renewed, and a window that only informs is not waited for
+    if ((wasGranted && !this.holds()) || (decision && !asks(decision)) || tc?.gdprApplies === false || tc?.cmpStatus === 'error') return this.become('none');
     if (!decision || !tc) return;
     // a decision from before the window came up is not the answer to it
     const answer = decision.source === 'user' && !(this.shown !== null && Number(decision.timestamp) < this.shown) ? said : null;
     if (tc.eventStatus === 'cmpuishown' && answer === null) return this.become('asking');
     // one interface may speak before the other: until they agree nothing is granted, and not for long
-    if (!string || !answer || (string === 'granted' && answer === 'granted' && !kept(tc))) return this.become('pending');
-    if (answer === 'granted') this.until = Math.min(readTcString(tc.tcString)?.updated ?? 0, Number(decision.timestamp)) + STRING_LASTS_MS;
+    if (!string || !answer || (string === 'granted' && answer === 'granted' && !kept(tc.tcString))) return this.become('pending');
+    this.yes = { string: tc.tcString, until: Math.min(readTcString(tc.tcString)?.updated ?? 0, Number(decision.timestamp)) + STRING_LASTS_MS };
     this.become(answer === 'granted' ? string : answer);
+  }
+
+  private holds(): boolean {
+    return this.yes !== null && this.now() < this.yes.until && kept(this.yes.string);
   }
 
   /** For good: nothing that Stape says later brings an ended answer back. */
@@ -187,7 +198,7 @@ export class StapePlatform implements ConsentPlatform {
   }
 
   private become(state: Consent): void {
-    if (this.over() || (state === 'pending' && this.said === 'pending')) return;
+    if (this.over() || state === this.said) return;
     this.said = state;
     this.deadline = this.now() + STAPE_PATIENCE_MS;
     if (this.over()) clearInterval(this.watch);

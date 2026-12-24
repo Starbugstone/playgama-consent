@@ -58,7 +58,7 @@ only through a subdomain of your own, which hides who it is, decide again.
 
 **Quota.** Each load of the platform is at least one request. The package loads it on the ad host only, after a yes about Playgama: once
 for the question and once for each break that asks for an ad. With 10,000 requests a month for all games together, that is at most
-about 300 a day. **Above the limit, Stape switches the container off, and it stays off the next month too**, until someone pays. Leave
+about 300 a day, and probably fewer: the loader's own requests count too. **Above the limit, Stape switches the container off, and it stays off the next month too**, until someone pays. Leave
 automatic upgrades off. The game then goes on without ads: no window, no error, nothing to press. So watch the count, and don't open this
 to all players on the free plan.
 
@@ -90,7 +90,7 @@ serveFrame({
   Stape's window follows, that Stape logs answers for three years with the country and the page's domain, and that a later no in the game
   removes the number needed to find that entry again. An empty line stops the page from starting.
 - **`patienceMs` in the game** is one limit for every silence, and Stape's scripts load again for each question and each break. Set it to about
-  8000. At a break, call `request` early and pass `when`, so that Stape and the SDK are ready before the ad is asked for.
+  8000: whichever is shorter, that or the package's own ten seconds for Stape, ends the wait. At a break, call `request` early and pass `when`, so that Stape and the SDK are ready before the ad is asked for.
 - **When `vendors` or the companies in Stape's window change**, raise the game's `notice` number too. Otherwise a player with an older yes gets no
   ad and no new question.
 - **Call `confirm` only when the player has pressed something.** Someone whose blocker stops Stape would otherwise be asked about Playgama

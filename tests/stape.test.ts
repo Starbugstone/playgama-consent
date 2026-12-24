@@ -97,9 +97,11 @@ describe('the two windows', () => {
     const platform = new StapePlatform({ snippet, vendors: [7, 9], playgama, ...options });
     const states: Consent[] = [];
     platform.onChange = () => { if (states.at(-1) !== platform.state) states.push(platform.state); };
-    const arrive = (): void => {
-      Object.assign(window, {
+    const arrive = ({ stape = true, tcf = true } = {}): void => {
+      if (stape) Object.assign(window, {
         __stapeCmp: { on: (event: 'ready' | 'change', fn: Hear['ready']) => { on[event] = fn; } },
+      });
+      if (tcf) Object.assign(window, {
         __tcfapi: (command: string, version: number, fn: Hear['tcf']) => { if (command === 'addEventListener' && version === 2) on.tcf = (t, ok = true) => {
           if (t?.eventStatus !== 'cmpuishown') jar.text = `other=1; euconsent-v2=${t?.tcString}`; // as Stape keeps it
           fn(t, ok);
@@ -170,6 +172,18 @@ describe('the two windows', () => {
     expect(s.platform.state, 'nothing brings it back').toBe('refused');
   });
 
+  it('says each thing once, however long it stays so', () => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow());
+    s.on.tcf(tc());
+    const heard = vi.fn();
+    s.platform.onChange = heard;
+    vi.advanceTimersByTime(5000);
+    expect(s.platform.state).toBe('granted');
+    expect(heard).not.toHaveBeenCalled();
+  });
+
   it('remembers both answers without asking, and says that they are not new', () => {
     const s = stape(ourWindow('granted'));
     s.platform.start();
@@ -224,6 +238,53 @@ describe('the two windows', () => {
     s.on.tcf(tc({ eventStatus: 'tcloaded' }, { updated }));
     expect(s.platform.state).toBe('granted');
     vi.setSystemTime(NOW + 5000);
+    expect(s.platform.state).toBe('none');
+  });
+
+  it.each([['its date', () => vi.setSystemTime(NOW + STRING_LASTS_MS)], ['its cookie', (s: ReturnType<typeof stape>) => { s.jar.text = ''; }]])('a yes that has lost %s is not renewed by what follows', (_, end) => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow());
+    s.on.tcf(tc());
+    end(s);
+    expect(s.platform.state).toBe('none');
+    s.on.tcf(tc({}, { updated: Date.now() }));
+    s.on.change(answeredNow());
+    expect(s.platform.state).toBe('none');
+  });
+
+  it('a yes whose cookie goes and comes back stays ended', () => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow());
+    s.on.tcf(tc());
+    const { text } = s.jar;
+    s.jar.text = '';
+    vi.advanceTimersByTime(100);
+    s.jar.text = text;
+    expect(s.platform.state).toBe('none');
+  });
+
+  it('keeps the vendors it was started with', () => {
+    const vendors = [7, 9];
+    const s = stape(undefined, { vendors });
+    vendors.length = 0;
+    s.ask();
+    s.on.change(answeredNow());
+    s.on.tcf(tc({}, { consents: [7] }));
+    expect(s.platform.state).toBe('refused');
+  });
+
+  it.each<[string, StapeDecision, TcData]>([
+    ['only informs', { decision: 'granted', model: 'info-notice' }, {}],
+    ['does not use TCF', { tcf: false }, {}],
+    ['says that GDPR does not apply', {}, { gdprApplies: false }],
+  ])('does not wait for a Stape that %s', (_, more, data) => {
+    const s = stape(ourWindow('granted'));
+    s.platform.start();
+    s.arrive();
+    s.on.ready(decided({ source: 'implied', decision: 'denied', ...more }));
+    s.on.tcf(tc({ eventStatus: 'cmpuishown', ...data }));
     expect(s.platform.state).toBe('none');
   });
 
@@ -306,7 +367,8 @@ describe('the two windows', () => {
 
   it.each<[string, (s: ReturnType<typeof stape>) => void]>([
     ['nothing arrives', () => {}],
-    ['the standard interface is missing', (s) => { s.arrive(); delete (window as never as { __tcfapi?: unknown }).__tcfapi; s.on.ready(first); }],
+    ['the standard interface is missing', (s) => { s.arrive({ tcf: false }); s.on.ready(first); }],
+    ["Stape's own interface is missing", (s) => { s.arrive({ stape: false }); s.on.tcf(tc()); }],
     ['no decision comes', (s) => { s.arrive(); s.on.tcf(tc({ eventStatus: 'cmpuishown' })); }],
     ['the string comes without the player having answered', (s) => { s.arrive(); s.on.ready(first); s.on.tcf(tc()); }],
     ['the cookie is never written', (s) => { s.arrive(); s.on.ready(decided({ timestamp: NOW })); Object.defineProperty(s.jar, 'text', { get: () => '', set: () => {} }); s.on.tcf(tc()); }],

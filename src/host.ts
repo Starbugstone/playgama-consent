@@ -8,7 +8,7 @@ import { unwrap, wrap, type FromHost, type ToHost } from './protocol';
 export { PlaygamaSource, type AdEvents, type AdSource, type PlaygamaOptions } from './playgama';
 export type { ConsentPlatform, Signal } from './platform';
 export type { Consent } from './protocol';
-export { STAPE_CMP_ID, STAPE_COOKIES, STAPE_PATIENCE_MS, StapePlatform, type StapePlatformOptions } from './stape';
+export { STAPE_COOKIES, STAPE_PATIENCE_MS, StapePlatform, type StapePlatformOptions } from './stape';
 export { PURPOSES, STRING_LASTS_MS, TcfPlatform, type TcData, type TcfApi, type TcfPlatformOptions } from './tcf';
 
 export interface HostOptions {
