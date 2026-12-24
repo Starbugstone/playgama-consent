@@ -118,15 +118,18 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
     started = true;
     watch = setInterval(() => {
       paused = platform.state === 'pending' ? paused + 1 : 0;
-      if (wasAllowed && paused > CHECKS_PAUSED) end();
+      if (wasAllowed && paused >= CHECKS_PAUSED) end();
       else check();
     }, CHECK_MS);
     platform.onChange = () => {
       if (over) return;
       const { state, answered } = platform;
-      if (answered && !wasAllowed && (state === 'granted' || state === 'refused')) {
-        store(state === 'granted' ? REFUSED_KEY : GRANTED_KEY, null);
-        store(state === 'granted' ? GRANTED_KEY : REFUSED_KEY, yes);
+      if (state === 'granted' && answered && !wasAllowed) {
+        store(REFUSED_KEY, null);
+        store(GRANTED_KEY, yes);
+      } else if (state === 'refused' && (answered || heldFor(GRANTED_KEY) === yes)) {
+        store(GRANTED_KEY, null); // which ends the jobs of other tabs too, however the platform learned of the no
+        store(REFUSED_KEY, yes);
       }
       const before = inForce;
       inForce = allowed();

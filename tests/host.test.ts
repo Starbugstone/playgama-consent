@@ -235,12 +235,12 @@ describe('the ad host', () => {
       const h = await ready();
       h.hear({ type: 'show' });
       h.platform.say('pending');
-      vi.advanceTimersByTime(CHECK_MS * CHECKS_PAUSED);
+      vi.advanceTimersByTime(CHECK_MS * CHECKS_PAUSED - 1);
       h.platform.say('granted');
       vi.advanceTimersByTime(CHECK_MS * CHECKS_PAUSED);
       expect(h.heard()).not.toContain('none');
       h.platform.say('pending');
-      vi.advanceTimersByTime(CHECK_MS * (CHECKS_PAUSED + 1));
+      vi.advanceTimersByTime(CHECK_MS * CHECKS_PAUSED);
       expect(h.heard().at(-1)).toBe('none');
     } finally {
       vi.useRealTimers();
@@ -300,6 +300,26 @@ describe('the ad host', () => {
     expect(set.mock.results.map((r) => r.type)).toEqual(['return']);
     expect(set.mock.calls).toEqual([[ENDED_KEY, 'job']]);
     expect(h.local.data.size).toBe(0);
+  });
+
+  it.each(['at once', 'after a grant'])('a refusal that the platform learns of by itself, %s, ends the ad waiting in another tab', async (when) => {
+    const h = await ready();
+    const other = serve(h.local);
+    other.hear({ type: 'prepare', yes: 'a' });
+    await settle();
+    if (when === 'after a grant') other.platform.say('granted');
+    other.platform.say('refused');
+    expect([...h.local.data]).toEqual([[REFUSED_KEY, 'a']]);
+    expect(h.source.asked[0]!.wanted()).toBe(false);
+  });
+
+  it('a refusal for an older yes leaves the grant for a newer one alone', async () => {
+    const h = serve(agreed());
+    h.hear({ type: 'prepare', yes: 'a' });
+    await settle();
+    h.local.setItem(GRANTED_KEY, 'b');
+    h.platform.say('refused');
+    expect([...h.local.data]).toEqual([[GRANTED_KEY, 'b']]);
   });
 
   it('a no in the window is kept for the same yes, counts for nothing else, and goes with a new yes', async () => {

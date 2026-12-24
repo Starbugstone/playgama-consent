@@ -85,6 +85,21 @@ describe("Playgama's SDK", () => {
     expect(on.heard).toEqual(['none']);
   });
 
+  it('asks for nothing when consent goes in the instant between the start and the request', async () => {
+    const source = make();
+    for (let steps = 0; steps < 8; steps++) { // wherever in the queue the change lands
+      const on = events();
+      const asked: boolean[] = [];
+      source.request(on);
+      if (steps === 0) arrive();
+      (page.pgAds as { requestOutOfPageAd: unknown }).requestOutOfPageAd = async () => { asked.push(on.still); return new TestAd(); };
+      for (let i = 0; i < steps; i++) await Promise.resolve();
+      on.still = false;
+      await settle();
+      expect(asked.filter((still) => !still), `after ${steps} steps`).toEqual([]);
+    }
+  });
+
   it('no fill, a refused request and a blocked script are all no ad', async () => {
     const empty = events();
     const ad = new TestAd();

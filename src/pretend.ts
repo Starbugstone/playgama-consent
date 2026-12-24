@@ -36,6 +36,7 @@ export class PretendBreaks implements Breaks {
   }
 
   async request({ signal, when }: RequestOptions): Promise<Interstitial | null> {
+    when?.catch(() => {}); // called off before anything waits for it
     const { yes, outcome, words } = this.options;
     const mine = yes();
     if (mine === null || signal.aborted) return null;

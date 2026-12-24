@@ -70,7 +70,7 @@ export class PlaygamaSource implements AdSource {
 
   private async ask(on: AdEvents): Promise<void> {
     const sdk = await this.sdk(on.wanted);
-    if (!sdk) return on.none();
+    if (!sdk || !on.wanted()) return on.none(); // it may have changed while this waited its turn
     const ad = await sdk.requestOutOfPageAd('interstitial');
     let told = false;
     const ready = (): void => {
