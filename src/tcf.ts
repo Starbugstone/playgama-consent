@@ -24,6 +24,8 @@ export const PURPOSES: readonly number[] = [1, 2, 7];
 
 /** A string not renewed for this long is too old to rely on. Platforms normally ask again much sooner. */
 export const STRING_LASTS_MS = 396 * 24 * 60 * 60 * 1000;
+/** A string counts time in such steps, so a new one may be rounded up to just ahead of the clock. */
+const STRING_STEP_MS = 100;
 
 /** `none` when the data is not something to rely on: that is no yes, and not the player's no either. Every player is
  *  asked, wherever they are, so a platform that says GDPR does not apply is set up wrong. */
@@ -32,7 +34,7 @@ export function answerIn(tc: TcData, now: number): 'granted' | 'refused' | 'none
   const string = readTcString(tc.tcString);
   if (!string || !string.serviceSpecific) return 'none';
   const age = now - string.updated;
-  if (age < 0 || age >= STRING_LASTS_MS) return 'none';
+  if (age <= -STRING_STEP_MS || age >= STRING_LASTS_MS) return 'none';
   return PURPOSES.every((p) => string.purposes.has(p) && tc.purpose?.consents?.[p] === true) ? 'granted' : 'refused';
 }
 

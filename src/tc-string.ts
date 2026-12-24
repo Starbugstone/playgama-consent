@@ -14,7 +14,9 @@ export interface TcCore {
   vendor(id: number): boolean;
   /** The player was shown this vendor. Null when the string does not say who was shown, which TCF 2.3 requires. */
   readonly disclosed: ((id: number) => boolean) | null;
-  /** The publisher does not let this vendor use this purpose at all. */
+  /** The player saw the standard texts, not the publisher's own. */
+  readonly standardTexts: boolean;
+  /** The publisher does not let this vendor use this purpose on the player's consent. */
   forbidden(purpose: number, vendor: number): boolean;
 }
 
@@ -40,13 +42,14 @@ export function readTcString(value: unknown): TcCore | null {
   return {
     updated: number(42, 36) * 100, cmpId: number(78, 12), serviceSpecific: number(138, 1) === 1, purposes,
     purposeOneLeftOut: number(200, 1) === 1,
+    standardTexts: number(139, 1) === 0,
     vendor: (id) => holdsVendor(core!, FIXED_BITS, id),
     disclosed: shown ? (id) => holdsVendor(shown, 3, id) : null,
     forbidden: (purpose, vendor) => {
       let at = restrictions + 12;
       for (let left = number(restrictions, 12); left > 0; left--) {
-        // type 0: not allowed. The others only say on which legal basis, and here consent is always asked for.
-        if (number(at, 6) === purpose && number(at + 6, 2) === 0 && inRanges(core!, at + 8, vendor)) return true;
+        // type 1 asks for consent, as here. 0 forbids the purpose, and 2 wants a legitimate interest instead.
+        if (number(at, 6) === purpose && number(at + 6, 2) !== 1 && inRanges(core!, at + 8, vendor)) return true;
         at = endOfRanges(core!, at + 8);
       }
       return false;

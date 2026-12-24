@@ -36,20 +36,29 @@ One host per game and stage, such as `breaks.my-game.example` for a game on `my-
 | Consent scope | **This subdomain only** | With "All subdomains" one answer counts for every site of the domain, and a no in the game can't remove it. The package then refuses every new yes |
 | Consent cookie name | `stape_consent`, the default | The package checks that it is gone after a withdrawal |
 | IAB TCF | on | |
-| Regulation and model | GDPR and blocking consent, for every visitor in the world | Anything else gives no ad |
+| Regulation and model | GDPR and blocking consent, in every region where ads are wanted | Stape treats visitors outside the configured regions as having agreed, without asking. The package doesn't: they get no ad |
+| Hide the banner from bots | off, and the default for bots "Denied" | A real player taken for a bot would see no window |
 | Purpose 1 | asked, not left out | |
-| Publisher restrictions | none on purposes 1, 2 and 7 for a vendor you list | |
-| Google partners, GPP, Google Consent Mode | off | Nothing here uses them |
+| Publisher restrictions, own texts for the purposes | none | |
+| Purposes and vendors offered | only those that the ads need | The player must accept everything that is offered. Each one that isn't needed costs yeses, and offers something untrue |
+| The banner's buttons | refuse and accept with the same size, colour and place | Stape's default makes "accept" stand out, and doesn't check this |
+| Floating settings icon | off | It would lie over the ad, which Playgama's terms forbid. The player changes their mind in the game |
+| Delete cookies on withdrawal | off | It may also delete local storage, where the package keeps its record |
+| Google partners, GPP, Google Consent Mode, dataLayer events, in-page blocking | off | Nothing here uses them |
 | Categories | none for Playgama, none that is always on besides "necessary" | A category that is always on is not a consent |
-| Enhanced ad blocker protection, Cookie Keeper | off | See below |
+| Enhanced ad blocker protection, Cookie Keeper, Same Origin, loading from Google as a fallback | off | See below |
+| Address of the loader | Stape's own domain, if the platform works from it | A blocker can recognise it, and it can't set cookies for your domain |
+| The snippet's `noscript` part | leave it out | |
 | Tags in both Tag Manager containers | none | The Custom Loader loads the web container too: no analytics, no pixels |
 
 **Ad blockers.** Stape's platform needs its Custom Loader, and Stape describes that loader as a way to lessen the effect of ad
 blockers. Whoever runs the site has to decide whether that is acceptable. A player whose blocker stops it gets no window and no ad.
-The package never tries again or another way.
+The package never tries again or another way. If the platform turns out to work
+only through a subdomain of your own, which hides who it is, decide again.
 
 **Quota.** Each load of the platform is one request. The package loads it on the ad host only, after a yes about Playgama: once
-for the question and once for each break with an ad.
+for the question and once for each break that asks for an ad. With 10,000 requests a month for all games together, that is at most some
+300 a day. Above it, expect no ads.
 
 **Several games.** The free plan has one platform per container. Check in the dashboard whether that one may serve all your ad
 hosts, with separate answers.
@@ -76,19 +85,26 @@ serveFrame({
   means "I know that there are none". While you don't know, don't show an ad.
 - **`notice`** must say, about Playgama: its full company name and privacy policy, each purpose, which data it reads and stores,
   for how long, to whom it passes it on and in which countries, and how to refuse, withdraw and complain. It must also say that
-  Stape's window follows, and that Stape keeps a log of the answers. An empty line stops the page from starting.
+  Stape's window follows, that Stape keeps each answer for three years with the country and the page's domain, and that a later no in the game
+  removes the number needed to find that entry again. An empty line stops the page from starting.
 - **`patienceMs` in the game** also covers the time that Stape's scripts take to load. Give it about 8000 for `confirm`.
+- **Call `confirm` only when the player has pressed something.** Someone whose blocker stops Stape would otherwise be asked about Playgama
+  on every visit.
 
 What counts as a yes from Stape is in the [README](../README.md#with-stape).
 
 ## Before a real ad: all of these, or none
 
-- [ ] The rule for who may see ads is approved, by age above all, and `eligible` follows it.
+- [ ] The rule for who may see ads is approved, by age above all, and `eligible` follows it. For the test it lets only the owner through.
+- [ ] It is decided in writing, for this game, whether it is directed at children. If it is, Playgama wants to know 15 working days
+  before the first request. If nobody has decided, no ad.
 - [ ] The notice is complete and approved. The site's privacy page and legal notice name the publisher.
 - [ ] Playgama accepts a separate consent, outside the consent string, for itself.
 - [ ] You know the companies in `vendors` from Playgama, not from a guess.
 - [ ] The Custom Loader has been accepted, and the settings above are checked on the published configuration.
 - [ ] The host has its certificate, header and `ads.txt`, and Playgama's dashboard lists it as approved.
+- [ ] In Playgama's dashboard, consent comes from your own platform, and automatic interstitials, sticky banners and banner refresh are off.
+- [ ] Nobody but the owner can open the staging game.
 - [ ] The steps below passed, with no ad source connected.
 
 ## Check the real configuration first, without an ad
@@ -107,8 +123,11 @@ can't be contacted. Open the game with the browser's developer tools on the Netw
 5. Say no in the game. Both cookies are gone, and a new yes asks both questions again.
 6. Do it again and refuse in the first window: nothing from Stape in the Network tab.
 7. Do it again and refuse in Stape's window, then with one purpose off, then with one vendor off: each time a no in the game.
-8. With a VPN outside the EU, and with Global Privacy Control on: the question is asked in full, or there is no ad.
-9. Say yes, open the game in a second tab, and say no there: the first tab gives no ad either.
+8. Block Stape's address in the Network tab: no ad, and no second try.
+9. With a VPN outside the EU, and with Global Privacy Control on: the question is asked in full, or there is no ad.
+10. Say yes, open the game in a second tab, and say no there: the first tab gives no ad either.
+
+Do all of this for one game, and steps 1, 3 and 5 for the others: their hosts share one configuration, which may not cover them all.
 
 ## One real ad, by hand
 

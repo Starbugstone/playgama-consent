@@ -21,7 +21,6 @@ const LOOK_MS = 100;
 export interface StapeDecision {
   decision?: unknown;
   source?: unknown;
-  regulation?: unknown;
   model?: unknown;
   tcf?: unknown;
   timestamp?: unknown;
@@ -32,18 +31,19 @@ interface StapeCmp {
   on?: (event: 'ready' | 'change', listener: (decision: StapeDecision) => void) => unknown;
 }
 
-/** What Stape and its consent string say together, once the player has answered. `none`: not something to rely on. A no is
+/** What Stape and its consent string say together, once the player has answered. The string's own data say that GDPR applies;
+ *  Stape's name for the law differs by country. `none`: not something to rely on. A no is
  *  taken from either side; a yes needs both, for everything the window offered. */
 export function stapeAnswer(said: StapeDecision, tc: TcData, vendors: readonly number[], now: number): 'granted' | 'refused' | 'none' {
   if (said.source === 'gpc') return 'refused';
   if (said.source !== 'user') return 'none'; // a starting position, or a window closed without an answer
   if (said.decision === 'denied' || said.decision === 'partial' || said.tcfNarrowed !== undefined) return 'refused';
-  if (said.decision !== 'granted' || said.tcf !== true || said.regulation !== 'gdpr' || said.model !== 'blocking-consent') return 'none';
+  if (said.decision !== 'granted' || said.tcf !== true || said.model !== 'blocking-consent') return 'none';
   if (typeof said.timestamp !== 'number' || !(said.timestamp <= now && now - said.timestamp < STRING_LASTS_MS)) return 'none';
   const answer = answerIn(tc, now);
   if (answer !== 'granted') return answer;
   const string = readTcString(tc.tcString)!;
-  if (tc.cmpId !== STAPE_CMP_ID || string.cmpId !== STAPE_CMP_ID || string.purposeOneLeftOut) return 'none';
+  if (tc.cmpId !== STAPE_CMP_ID || string.cmpId !== STAPE_CMP_ID || string.purposeOneLeftOut || !string.standardTexts) return 'none';
   // TCF 2.3: a string must say which vendors the player was shown
   if (!string.disclosed || vendors.some((id) => !string.disclosed!(id) || PURPOSES.some((p) => string.forbidden(p, id)))) return 'none';
   return vendors.every((id) => string.vendor(id) && tc.vendor?.consents?.[id] === true) ? 'granted' : 'refused';

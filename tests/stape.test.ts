@@ -16,9 +16,9 @@ const decided = (more: StapeDecision = {}): StapeDecision & Record<string, unkno
 const first = decided({ source: 'implied', decision: 'denied' });
 const NOBODY = '0'.repeat(17);
 
-function tc(more: TcData = {}, { cmp = 506, consents = [7, 9], seen = [7, 9, 11], rules = bin(0, 12), purposes = [1, 2, 7], oneLeftOut = false, updated = NOW } = {}): TcData {
+function tc(more: TcData = {}, { cmp = 506, consents = [7, 9], seen = [7, 9, 11], rules = bin(0, 12), purposes = [1, 2, 7], oneLeftOut = false, ownTexts = false, updated = NOW } = {}): TcData {
   return {
-    tcString: `${core({ cmp, purposes, oneLeftOut, updated, tail: `${vendorBits(...consents)}${NOBODY}${rules}` })}.${shown(...seen)}`,
+    tcString: `${core({ cmp, purposes, oneLeftOut, ownTexts, updated, tail: `${vendorBits(...consents)}${NOBODY}${rules}` })}.${shown(...seen)}`,
     cmpId: cmp, gdprApplies: true, isServiceSpecific: true, cmpStatus: 'loaded', eventStatus: 'useractioncomplete',
     purpose: { consents: Object.fromEntries(purposes.map((p) => [p, true])) },
     vendor: { consents: Object.fromEntries(consents.map((v) => [v, true])) }, ...more,
@@ -44,7 +44,6 @@ describe('what Stape and its string say together', () => {
     ['nothing answered yet', { source: 'implied' }],
     ['nothing answered, and allowed by default', { source: 'implied', decision: 'granted' }],
     ['TCF off', { tcf: false }],
-    ['another law', { regulation: 'default' }],
     ['a window that only informs', { model: 'optout-notice' }],
     ['no date', { timestamp: undefined }],
     ['a date to come', { timestamp: NOW + 1 }],
@@ -58,6 +57,7 @@ describe('what Stape and its string say together', () => {
     ['another platform in the data only', tc({ cmpId: 507 }), 'none'],
     ['another platform in the string only', tc({ cmpId: 506 }, { cmp: 507 }), 'none'],
     ['purpose 1 not asked about', tc({}, { oneLeftOut: true }), 'none'],
+    ["the publisher's own texts", tc({}, { ownTexts: true }), 'none'],
     ['no list of who was shown', tc({ tcString: tc().tcString!.toString().split('.')[0] }), 'none'],
     ['a vendor who was not shown', tc({}, { seen: [7] }), 'none'],
     ['a vendor whom the publisher forbids a purpose', tc({}, { rules: forbids(2, 9) }), 'none'],

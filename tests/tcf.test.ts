@@ -20,8 +20,9 @@ describe('the TC string', () => {
   });
 
   it('reads the fields it needs', () => {
-    expect(readTcString(core({ purposes: [1, 24], cmp: 506 }))).toMatchObject({ updated: NOW, cmpId: 506, serviceSpecific: true, purposes: new Set([1, 24]), purposeOneLeftOut: false });
+    expect(readTcString(core({ purposes: [1, 24], cmp: 506 }))).toMatchObject({ updated: NOW, cmpId: 506, serviceSpecific: true, purposes: new Set([1, 24]), purposeOneLeftOut: false, standardTexts: true });
     expect(readTcString(core({ oneLeftOut: true }))!.purposeOneLeftOut).toBe(true);
+    expect(readTcString(core({ ownTexts: true }))!.standardTexts).toBe(false);
   });
 
   const range = `${bin(900, 16)}1${bin(2, 12)}0${bin(7, 16)}1${bin(800, 16)}${bin(900, 16)}`;
@@ -53,10 +54,10 @@ describe('the TC string', () => {
 
   it('knows what the publisher forbids to a vendor', () => {
     const rule = (purpose: number, type: number, from: number, to: number) => `${bin(purpose, 6)}${bin(type, 2)}${bin(1, 12)}1${bin(from, 16)}${bin(to, 16)}`;
-    const { forbidden } = readTcString(core({ tail: `${range}${none}${bin(3, 12)}${rule(2, 1, 1, 50)}${rule(7, 0, 5, 9)}${rule(7, 0, 20, 20)}` }))!;
+    const { forbidden } = readTcString(core({ tail: `${range}${none}${bin(4, 12)}${rule(2, 1, 1, 50)}${rule(1, 2, 8, 8)}${rule(7, 0, 5, 9)}${rule(7, 0, 20, 20)}` }))!;
     expect([4, 5, 9, 10, 20].filter((id) => forbidden(7, id))).toEqual([5, 9, 20]);
     expect(forbidden(2, 7), 'asking for consent forbids nothing').toBe(false);
-    expect(forbidden(1, 7)).toBe(false);
+    expect([7, 8].map((id) => forbidden(1, id)), 'a legitimate interest instead of consent').toEqual([false, true]);
   });
 
   it.each([
@@ -104,6 +105,11 @@ describe('what the platform says', () => {
     ['a string from the future', said({}, { updated: NOW + 60 * 60 * 1000 })],
   ])('is no answer with %s', (_, data) => {
     expect(answerIn(data, NOW)).toBe('none');
+  });
+
+  it('a string may be rounded up to the next tenth of a second, and no further', () => {
+    expect(answerIn(said({}, { updated: NOW + 100 }), NOW + 1)).toBe('granted');
+    expect(answerIn(said({}, { updated: NOW + 100 }), NOW)).toBe('none');
   });
 
   it('truthy is not true', () => {

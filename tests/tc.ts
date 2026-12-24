@@ -2,7 +2,7 @@
 export const NOW = Date.UTC(2026, 11, 24);
 
 /** A complete core string for these tests only, naming no vendor and no platform. `tail`: the bits after the fixed part. */
-export function core({ version = 2, updated = NOW, cmp = 0, specific = true, purposes = [1, 2, 7], oneLeftOut = false, tail = '0'.repeat(17 + 17 + 12) } = {}): string {
+export function core({ version = 2, updated = NOW, cmp = 0, specific = true, purposes = [1, 2, 7], oneLeftOut = false, ownTexts = false, tail = '0'.repeat(17 + 17 + 12) } = {}): string {
   const bits = [...Array<number>(213).fill(0), ...tail].map(Number);
   while (bits.length % 6) bits.push(0);
   const put = (from: number, length: number, n: number): void => {
@@ -12,6 +12,7 @@ export function core({ version = 2, updated = NOW, cmp = 0, specific = true, pur
   put(42, 36, updated / 100);
   put(78, 12, cmp);
   put(138, 1, Number(specific));
+  put(139, 1, Number(ownTexts));
   put(200, 1, Number(oneLeftOut));
   for (const p of purposes) put(151 + p, 1, 1);
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
