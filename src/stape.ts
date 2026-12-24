@@ -64,7 +64,7 @@ export function stringIn(tc: TcData, vendors: readonly number[], now: number): '
  *  `stape_consent`. */
 const cookies = (): string => document.cookie.split(/; */).filter((c) => /^(stape_consent|euconsent-v2)=/.test(c)).sort().join('; ');
 
-/** With the time of the decision behind it: an answer that this host has seen end. A clock set back doesn't bring it back, on later
+/** With the decision's time and the string behind it: an answer that this host has seen end. A clock set back doesn't bring it back, on later
  *  visits neither. Each has a note of its own, as another tab may be noting a newer one, and the cookies are left alone, as another
  *  tab may be writing a newer answer there. A new yes clears the notes with the rest of the host. */
 export const STAPE_ENDED_KEY = 'playgama-consent-stape-ended-';
@@ -91,21 +91,28 @@ function keptIn(held: string): Kept | null {
   }
 }
 
-function ended({ timestamp, until }: Kept, now: number): boolean {
-  const note = `${STAPE_ENDED_KEY}${timestamp}`;
+const name = ({ timestamp, string }: Kept): string => `${timestamp}-${string}`;
+
+function ended(answer: Kept, now: number): boolean {
+  const note = STAPE_ENDED_KEY + name(answer);
+  let noted = false;
   try {
-    if (now < until) return window.localStorage.getItem(note) !== null;
+    if (now < answer.until) return window.localStorage.getItem(note) !== null;
     window.localStorage.setItem(note, '1');
+    noted = window.localStorage.getItem(note) !== null; // some browsers drop a write without a word
   } catch {
-    withoutNote();
+    /* full or blocked */
   }
+  if (!noted) withoutNote(answer);
   return true;
 }
 
-/** The storage is full: then the grant goes, so that nothing counts before the host is cleared and the player asked again. */
-function withoutNote(): void {
+/** Then the grant goes, so that nothing counts before the host is cleared and the player asked again. If the cookies hold another
+ *  answer by now, the ended one can't come back anyway, and a newer yes or no is not to be lost. */
+function withoutNote(answer: Kept): void {
   try {
-    window.localStorage.removeItem(GRANTED_KEY);
+    const kept = keptIn(cookies());
+    if (kept && name(kept) === name(answer)) window.localStorage.removeItem(GRANTED_KEY);
   } catch {
     /* blocked: then no grant counts */
   }

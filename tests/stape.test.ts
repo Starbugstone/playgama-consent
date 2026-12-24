@@ -350,20 +350,40 @@ describe('the two windows', () => {
     expect(visit(jar, page, answer).platform.state).toBe('pending');
   });
 
-  it('when the storage is too full for a note, the grant goes', () => {
-    const [jar, page] = [{ text: '' }, { localStorage: memory() }];
-    page.localStorage.setItem(GRANTED_KEY, 'a');
-    const s = visit(jar, page, ENDS[2]!);
-    page.localStorage.setItem = () => { throw new Error('full'); };
-    expect([s.platform.state, page.localStorage.getItem(GRANTED_KEY)]).toEqual(['granted', 'a']);
-    vi.setSystemTime(NOW + 5000);
-    expect([s.platform.state, page.localStorage.getItem(GRANTED_KEY)]).toEqual(['none', null]);
+  describe.each<[string, () => void]>([['takes no note', () => { throw new Error('full'); }], ['drops the note without a word', () => {}]])('when the storage %s', (_, setItem) => {
+    const until = (newer?: (jar: { text: string }) => void) => {
+      const [jar, page] = [{ text: '' }, { localStorage: memory() }];
+      page.localStorage.setItem(GRANTED_KEY, 'a');
+      const s = visit(jar, page, ENDS[2]!);
+      page.localStorage.setItem = setItem;
+      expect([s.platform.state, page.localStorage.getItem(GRANTED_KEY)]).toEqual(['granted', 'a']);
+      newer?.(jar);
+      vi.setSystemTime(NOW + 5000);
+      expect(s.platform.state).toBe('none');
+      return page.localStorage.getItem(GRANTED_KEY);
+    };
+
+    it('the grant goes', () => expect(until()).toBeNull());
+    it.each<[string, StapeDecision]>([['no', { decision: 'denied', timestamp: NOW + 1 }], ['yes', { timestamp: NOW + 1 }]])('but not when another tab has a newer %s', (_, more) => {
+      expect(until((jar) => { jar.text = `${theirs}; ${cookie(decided(more))}`; })).toBe('a');
+    });
+  });
+
+  it('a new decision beside the old string is not over for that', () => {
+    const s = stape();
+    s.jar.text = `euconsent-v2=${tc({}, { updated: NOW - STRING_LASTS_MS }).tcString}`;
+    s.ask();
+    s.jar.text = `euconsent-v2=${tc({}, { updated: NOW - STRING_LASTS_MS }).tcString}`;
+    s.on.change(answeredNow());
+    expect(s.platform.state).toBe('pending');
+    s.on.tcf(tc());
+    expect(s.platform.state).toBe('granted');
   });
 
   it('a yes that another tab has seen end is over here too', () => {
     const [jar, page] = [{ text: '' }, { localStorage: memory() }];
     const s = visit(jar, page, ENDS[2]!);
-    page.localStorage.setItem(`${STAPE_ENDED_KEY}${NOW}`, '1');
+    page.localStorage.setItem(`${STAPE_ENDED_KEY}${NOW}-${tc().tcString}`, '1');
     expect(s.platform.state).toBe('none');
   });
 
