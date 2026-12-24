@@ -115,6 +115,7 @@ export class BreakFrame implements Breaks {
           });
         } else if (message.type === 'consent') {
           this.consent = message.state;
+          if (message.state === 'none') this.quiet(); // the platform has given up, perhaps after its own wait
           if (message.state === 'granted') {
             if (!asked) line.stopWaiting(); // ready: the game's own moment may take as long as it likes
             line.say({ type: 'load', grant: message.grant }); // says nothing if the yes has ended meanwhile
@@ -153,7 +154,11 @@ export class BreakFrame implements Breaks {
     this.current?.close();
     const { mount, patienceMs } = this.options;
     const stands = (): boolean => yes === null || this.options.yes() === yes;
-    return (this.current = new Line(this.address, (frame) => mount(frame, purpose), patienceMs, stands, signal, hear, closed, () => { this.quietUntil = Date.now() + QUIET_MS; }));
+    return (this.current = new Line(this.address, (frame) => mount(frame, purpose), patienceMs, stands, signal, hear, closed, () => this.quiet()));
+  }
+
+  private quiet(): void {
+    this.quietUntil = Date.now() + QUIET_MS;
   }
 }
 

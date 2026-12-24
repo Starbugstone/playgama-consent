@@ -170,7 +170,7 @@ can't be contacted. Open the game with the browser's developer tools on the Netw
 5. Say no in the game. Both cookies are gone, and a new yes asks both questions again.
 6. Do it again and refuse in the first window: nothing from Stape in the Network tab.
 7. Do it again and refuse in Stape's window, then with one purpose off, then with one vendor off: each time a no in the game.
-8. Block Stape's address in the Network tab: the first break waits for `patienceMs` and gives no ad, and the next one goes straight on.
+8. Say yes everywhere, load the game again, and block Stape's address in the Network tab: the first break waits for `patienceMs` and gives no ad, and the next one goes straight on.
 9. With a VPN outside the EU, and with Global Privacy Control on: the question is asked in full, or there is no ad.
 10. Withdraw in another tab, without loading the first one again. Use a source that shows a plain box as its ad. With the box up in the first
     tab, once say no in the game in a second tab, and once enter `__stapeCmp.reset()` in the console of the ad

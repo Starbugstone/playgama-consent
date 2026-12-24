@@ -106,7 +106,9 @@ describe('the frame', () => {
       await vi.advanceTimersByTimeAsync(PATIENCE);
       expect(r.result.ad).toBeNull();
       expect(r.frame.removed).toBe(true);
+      await vi.advanceTimersByTimeAsync(QUIET_MS);
     }
+    expect(page.frames).toHaveLength(2);
   });
 
   it('a moment that is called off before the frame has loaded is no ad, and no stray error', async () => {
@@ -289,6 +291,12 @@ describe('the frame', () => {
     empty.frame.hear({ type: 'hello' });
     empty.frame.hear({ type: 'none' });
     expect(await next(), 'no ad this time is not a silence').toBe(1);
+
+    const failed = request();
+    failed.frame.hear({ type: 'hello' });
+    failed.frame.hear({ type: 'consent', state: 'none' });
+    failed.frame.hear({ type: 'none' });
+    expect(await next(), 'a platform that gave up is one').toBe(0);
   });
 
   it('a new job ends the one before', async () => {

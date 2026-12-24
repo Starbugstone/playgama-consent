@@ -30,7 +30,7 @@
 
   const answer = (choice, state, more) => {
     const next = made('user', state, more);
-    keep('stape_consent', JSON.stringify({ decision: next, choice }));
+    keep('stape_consent', JSON.stringify({ ...next, choice })); // `choice` is ours, to play the string again on the next visit
     keep('euconsent-v2', string(choice));
     say('change', next);
     tell('useractioncomplete', choice);
@@ -47,7 +47,7 @@
     cmp.reject = () => answer({ purposes: [], vendors: [] }, 'denied');
     const old = kept('stape_consent') && JSON.parse(kept('stape_consent'));
     if (old) {
-      say('ready', old.decision);
+      say('ready', old);
       return tell('tcloaded', old.choice);
     }
     say('ready', made('implied', 'denied'));

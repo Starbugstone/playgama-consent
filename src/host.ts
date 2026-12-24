@@ -236,6 +236,7 @@ async function wipe(own: readonly string[] = []): Promise<boolean> {
       removal.onerror = removal.onblocked = () => resolve(false); // another tab still has it open
     })));
     // last, as another tab may have written meanwhile
+    if ((await window.indexedDB.databases()).length) return false;
     if (window.localStorage.length || window.sessionStorage.length) return false;
     return removed.every(Boolean) && !document.cookie.split(';').some((pair) => own.includes(pair.split('=')[0]!.trim()));
   } catch {

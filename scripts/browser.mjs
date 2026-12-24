@@ -675,8 +675,7 @@ try {
     'a no given to Stape': (frame) => frame.evaluate(() => __stapeCmp.reject()),
     'a part refused in Stape, with the same string': (frame) => frame.evaluate(() => {
       const [, value] = document.cookie.match(/stape_consent=([^;]*)/);
-      const { decision, choice } = JSON.parse(decodeURIComponent(value));
-      const next = { decision: { ...decision, decision: 'partial', timestamp: Date.now() }, choice };
+      const next = { ...JSON.parse(decodeURIComponent(value)), decision: 'partial', timestamp: Date.now() };
       document.cookie = `stape_consent=${encodeURIComponent(JSON.stringify(next))}; Path=/; SameSite=Lax; Max-Age=3600`;
     }),
     'its cookies gone, with nothing of ours running there': (frame) => frame.evaluate(() => {

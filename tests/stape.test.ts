@@ -104,7 +104,7 @@ describe('the two windows', () => {
     const arrive = ({ stape = true, tcf = true } = {}): void => {
       if (stape) Object.assign(window, {
         __stapeCmp: { on: (event: 'ready' | 'change', fn: Hear['ready']) => { on[event] = (d) => {
-          if (d.source === 'user') keep('stape_consent', JSON.stringify(d));
+          if (d.source === 'user') keep('stape_consent', encodeURIComponent(JSON.stringify(d)));
           fn(d);
         }; } },
       });
@@ -129,6 +129,8 @@ describe('the two windows', () => {
     return { platform, playgama, snippet, states, jar, on: on as Hear, arrive, ask };
   }
   const answeredNow = (more: StapeDecision = {}): StapeDecision => decided({ timestamp: Date.now(), ...more });
+  const cookie = (d: unknown): string => `stape_consent=${encodeURIComponent(JSON.stringify(d))}`;
+  const theirs = `euconsent-v2=${tc().tcString}`;
 
   it('asks about Playgama first, then lets Stape ask, and needs both', () => {
     const s = stape();
@@ -197,11 +199,20 @@ describe('the two windows', () => {
     }
   });
 
-  it('a string that the cookie does not hold is not a yes', () => {
+  it.each<[string, (said: StapeDecision) => string]>([
+    ['another string', (said) => `euconsent-v2=another; ${cookie(said)}`],
+    ['another string of the same length', (said) => `euconsent-v2=${'A'.repeat(String(tc().tcString).length)}; ${cookie(said)}`],
+    ['a string twice and no decision', () => `${theirs}; ${theirs}`],
+    ['two decisions', (said) => `${theirs}; ${cookie(said)}; ${cookie(said)}`],
+    ['a partial no from another tab', (said) => `${theirs}; ${cookie({ ...said, decision: 'partial' })}`],
+    ['a yes from another moment', (said) => `${theirs}; ${cookie({ ...said, timestamp: Number(said.timestamp) - 1 })}`],
+    ['something that cannot be read', () => `${theirs}; stape_consent=%`],
+  ])('there is no yes while the cookies hold %s', (_, text) => {
     const s = stape();
     s.ask();
-    s.on.change(answeredNow());
-    Object.defineProperty(s.jar, 'text', { get: () => 'euconsent-v2=another; stape_consent=1', set: () => {} });
+    const said = answeredNow();
+    s.on.change(said);
+    Object.defineProperty(s.jar, 'text', { get: () => text(said), set: () => {} });
     s.on.tcf(tc());
     vi.advanceTimersByTime(STAPE_PATIENCE_MS);
     expect(s.platform.state).toBe('none');
@@ -367,6 +378,18 @@ describe('the two windows', () => {
     expect(s.platform.state).toBe('none');
   });
 
+  it('a yes that was seen without its cookie stays ended, however soon the cookie is back', () => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow());
+    s.on.tcf(tc());
+    const { text } = s.jar;
+    s.jar.text = '';
+    expect(s.platform.state).toBe('none');
+    s.jar.text = text;
+    expect(s.platform.state).toBe('none');
+  });
+
   it('keeps the vendors it was started with', () => {
     const vendors = [7, 9];
     const s = stape(undefined, { vendors });
@@ -435,21 +458,22 @@ describe('the two windows', () => {
     expect(s.platform.state).toBe('refused');
   });
 
-  it.each([['string', 'stape_consent=1'], ['decision', `euconsent-v2=${tc().tcString}`]])('a yes waits for the cookie that keeps its %s', (_, before) => {
+  it.each([['string', cookie(decided())], ['decision', theirs]])('a yes waits for the cookie that keeps its %s', (_, before) => {
     const s = stape();
     s.ask();
-    s.on.change(answeredNow());
+    const said = answeredNow();
+    s.on.change(said);
     let text = before;
     Object.defineProperty(s.jar, 'text', { get: () => text, set: () => {} });
     s.on.tcf(tc());
     expect(s.platform.state).toBe('pending');
-    text = `euconsent-v2=${tc().tcString}; stape_consent=1`;
+    text = `${theirs}; ${cookie(said)}`;
     vi.advanceTimersByTime(100);
     expect(s.platform.state).toBe('granted');
   });
 
-  it.each(['', 'euconsent-v2=another; stape_consent=1', 'stape_consent=1', `euconsent-v2=${tc().tcString}`, `euconsent-v2=${tc().tcString}; stape_consent=partial`,
-    `euconsent-v2=${tc().tcString}; stape_consent=1; stape_consent=2`])('a yes ends without a word from Stape when another tab leaves "%s"', (text) => {
+  it.each(['', 'euconsent-v2=another; stape_consent=1', 'stape_consent=1', `euconsent-v2=${tc().tcString}`, `${theirs}; stape_consent=partial`,
+    `${theirs}; stape_consent=1; stape_consent=2`])('a yes ends without a word from Stape when another tab leaves "%s"', (text) => {
     const s = stape();
     s.ask();
     s.on.change(answeredNow());
@@ -614,6 +638,15 @@ describe('the two windows', () => {
       const { page } = serve(undefined, new Map<string, 'free' | 'blocked'>([['ads', 'free']]));
       page.hear({ type: 'forget' });
       page.local.setItem('playgama-consent-choice', 'from another tab');
+      await settle();
+      expect(page.said.at(-1)).toMatchObject({ type: 'none' });
+    });
+
+    it('says so too when another tab makes a database meanwhile', async () => {
+      const databases = new Map<string, 'free' | 'blocked'>([['ads', 'free']]);
+      const { page } = serve(undefined, databases);
+      page.hear({ type: 'forget' });
+      databases.set('new', 'free');
       await settle();
       expect(page.said.at(-1)).toMatchObject({ type: 'none' });
     });

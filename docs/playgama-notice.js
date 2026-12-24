@@ -26,7 +26,7 @@ export const notice = {
       title: 'Ads between levels: Playgama',
       intro: 'To show you an ad now and then, we work with Playgama. It would use this device for:',
       purposes: {
-        device: { name: 'Store and read data', detail: 'Playgama keeps an identifier on this device and reads it again.' },
+        device: { name: 'Store and read data', detail: UNKNOWN }, // Playgama hasn't said what its SDK stores
         ads: { name: 'Choose and deliver an ad', detail: 'It uses your IP address, the country and city it points to, your browser and the page you are on.' },
         measure: { name: 'Count ads', detail: 'It records that an ad was shown or pressed.' },
       },
@@ -45,7 +45,7 @@ export const notice = {
       title: 'Publicités entre les niveaux : Playgama',
       intro: 'Pour vous montrer une publicité de temps en temps, nous travaillons avec Playgama. Cette société utiliserait cet appareil pour :',
       purposes: {
-        device: { name: 'Enregistrer et lire des données', detail: 'Playgama garde un identifiant sur cet appareil et le relit.' },
+        device: { name: 'Enregistrer et lire des données', detail: UNKNOWN }, // as in English
         ads: { name: 'Choisir et afficher une publicité', detail: 'Elle utilise votre adresse IP, le pays et la ville qu’elle indique, votre navigateur et la page où vous êtes.' },
         measure: { name: 'Compter les publicités', detail: 'Elle note qu’une publicité a été affichée ou touchée.' },
       },

@@ -59,11 +59,20 @@ export function stringIn(tc: TcData, vendors: readonly number[], now: number): '
   return answer === 'granted' && vendors.every((id) => string.vendor(id) && tc.vendor?.consents?.[id] === true) ? 'granted' : 'refused';
 }
 
-/** Stape's two cookies, if they hold this very string: neither has expired or been withdrawn. A partial no may change only the
- *  first. They are the one sign of what the player did in another tab. */
-function kept(string: unknown): string | null {
-  const both = document.cookie.split(/; */).filter((c) => /^(stape_consent|euconsent-v2)=/.test(c)).sort();
-  return both.length === 2 && both[0] === `euconsent-v2=${string}` ? both.join() : null;
+/** Stape's two cookies as they are now: the one sign of what the player did in another tab. A partial no may change only
+ *  `stape_consent`. */
+const cookies = (): string => document.cookie.split(/; */).filter((c) => /^(stape_consent|euconsent-v2)=/.test(c)).sort().join('; ');
+
+/** Those cookies hold this very string and this very decision. `stape_consent` is documented as the decision in URL-encoded JSON. */
+function keeps(held: string, string: unknown, { timestamp }: StapeDecision, now: number): boolean {
+  const start = `euconsent-v2=${string}; stape_consent=`;
+  if (!held.startsWith(start)) return false;
+  try {
+    const said = JSON.parse(decodeURIComponent(held.slice(start.length))) as StapeDecision;
+    return decisionIn(said, now) === 'granted' && said.timestamp === timestamp;
+  } catch {
+    return false;
+  }
 }
 
 export interface StapePlatformOptions {
@@ -84,7 +93,7 @@ export class StapePlatform implements ConsentPlatform {
   /** Stape's part of the answer. */
   private said: Consent = 'pending';
   /** The one yes of this page: its string, the cookies that keep it, and when it ends. */
-  private yes: { readonly string: unknown; readonly cookies: string; readonly until: number } | null = null;
+  private yes: { readonly string: unknown; readonly cookies: string; until: number } | null = null;
   /** A string on this page has said no. */
   private denied = false;
   private decision: StapeDecision | null = null;
@@ -193,14 +202,18 @@ export class StapePlatform implements ConsentPlatform {
     // one interface may speak before the other: until they agree nothing is granted, and not for long
     if (!string || !answer) return this.become('pending');
     if (string === 'none' || answer === 'none') return this.become('none');
-    const cookies = kept(tc.tcString);
-    if (!cookies) return this.become('pending');
-    this.yes = { string: tc.tcString, cookies, until: Math.min(readTcString(tc.tcString)!.updated, Number(decision.timestamp)) + STRING_LASTS_MS };
+    const held = cookies();
+    if (!keeps(held, tc.tcString, decision, now)) return this.become('pending');
+    this.yes = { string: tc.tcString, cookies: held, until: Math.min(readTcString(tc.tcString)!.updated, Number(decision.timestamp)) + STRING_LASTS_MS };
     this.become('granted');
   }
 
+  /** Once it has been seen not to, it never does again. */
   private holds(): boolean {
-    return this.yes !== null && this.now() < this.yes.until && kept(this.yes.string) === this.yes.cookies;
+    const { yes } = this;
+    if (!yes) return false;
+    if (cookies() !== yes.cookies) yes.until = 0;
+    return this.now() < yes.until;
   }
 
   /** For good: nothing that Stape says later brings an ended answer back. */
