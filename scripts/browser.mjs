@@ -603,7 +603,9 @@ try {
       return {
         page: p, inside,
         press: (id) => p.locator(id).click(),
-        log: (text) => p.locator('#log', { hasText: text }).waitFor(),
+        log: (text) => p.locator('#log', { hasText: text }).waitFor().catch(async () => {
+          throw new Error(`Waited for "${text}", but the game says "${await p.locator('#log').textContent()}"`);
+        }),
         ours: async (label) => {
           await inside.getByRole('dialog').waitFor();
           await p.waitForTimeout(600);
@@ -611,6 +613,7 @@ try {
         },
         // once the game has heard that the window is up: a machine can answer before that, a person can't
         theirs: async (label) => {
+          await inside.getByText('Fake Stape window').waitFor(); // our own window was `asking` too
           await p.waitForFunction(() => breaks.consent === 'asking');
           await inside.getByText(label, { exact: true }).click();
         },
