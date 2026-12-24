@@ -11,7 +11,7 @@ import { hostPage, settle } from './world';
 /** Stape's own example of a decision, for a player asked under GDPR with TCF. */
 const decided = (more: StapeDecision = {}): StapeDecision & Record<string, unknown> => ({
   categories: { necessary: true, marketing: true }, source: 'user', regulation: 'gdpr', model: 'blocking-consent', tcf: true,
-  postureEpoch: 1, decision: 'granted', timestamp: NOW, gpcAtDecision: false, ...more,
+  postureEpoch: 1, decision: 'granted', timestamp: NOW, gpcAtDecision: false, expires_at: (NOW + 2 * STRING_LASTS_MS) / 1000, ...more,
 });
 const first = decided({ source: 'implied', decision: 'denied' });
 const NOBODY = '0'.repeat(17);
@@ -206,6 +206,8 @@ describe('the two windows', () => {
     ['two decisions', (said) => `${theirs}; ${cookie(said)}; ${cookie(said)}`],
     ['a partial no from another tab', (said) => `${theirs}; ${cookie({ ...said, decision: 'partial' })}`],
     ['a yes from another moment', (said) => `${theirs}; ${cookie({ ...said, timestamp: Number(said.timestamp) - 1 })}`],
+    ['a decision that has ended', (said) => `${theirs}; ${cookie({ ...said, expires_at: NOW / 1000 })}`],
+    ['a decision without an end', (said) => `${theirs}; ${cookie({ ...said, expires_at: undefined })}`],
     ['something that cannot be read', () => `${theirs}; stape_consent=%`],
   ])('there is no yes while the cookies hold %s', (_, text) => {
     const s = stape();
@@ -294,11 +296,11 @@ describe('the two windows', () => {
     expect([s.platform.state, s.platform.answered]).toEqual(['refused', false]);
   });
 
-  it.each([['string', NOW - STRING_LASTS_MS + 5000, NOW], ['decision', NOW, NOW - STRING_LASTS_MS + 5000]])('a yes lasts no longer than its %s', (_, updated, timestamp) => {
+  it.each([['string', NOW - STRING_LASTS_MS + 5000, NOW, undefined], ['decision', NOW, NOW - STRING_LASTS_MS + 5000, undefined], ["end that Stape gives", NOW, NOW, NOW / 1000 + 5]])('a yes lasts no longer than its %s', (_, updated, timestamp, end) => {
     const s = stape(ourWindow('granted'));
     s.platform.start();
     s.arrive();
-    s.on.ready(decided({ timestamp }));
+    s.on.ready({ ...decided({ timestamp }), ...(end && { expires_at: end }) });
     s.on.tcf(tc({ eventStatus: 'tcloaded' }, { updated }));
     expect(s.platform.state).toBe('granted');
     vi.setSystemTime(NOW + 5000);

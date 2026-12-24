@@ -26,7 +26,7 @@
     for (const fn of heard) fn(data, true);
   };
   const say = (event, next) => { decision = next; for (const fn of listeners[event]) fn(next); };
-  const made = (source, state, more) => ({ categories: { necessary: true, marketing: state === 'granted' }, source, regulation: 'gdpr', model: 'blocking-consent', tcf: true, postureEpoch: 1, decision: state, timestamp: Date.now(), gpcAtDecision: false, ...more });
+  const made = (source, state, more) => ({ categories: { necessary: true, marketing: state === 'granted' }, source, regulation: 'gdpr', model: 'blocking-consent', tcf: true, postureEpoch: 1, decision: state, timestamp: Date.now(), gpcAtDecision: false, expires_at: Math.floor(Date.now() / 1000) + 3600, ...more });
 
   const answer = (choice, state, more) => {
     const next = made('user', state, more);

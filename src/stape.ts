@@ -63,15 +63,16 @@ export function stringIn(tc: TcData, vendors: readonly number[], now: number): '
  *  `stape_consent`. */
 const cookies = (): string => document.cookie.split(/; */).filter((c) => /^(stape_consent|euconsent-v2)=/.test(c)).sort().join('; ');
 
-/** Those cookies hold this very string and this very decision. `stape_consent` is documented as the decision in URL-encoded JSON. */
-function keeps(held: string, string: unknown, { timestamp }: StapeDecision, now: number): boolean {
+/** When Stape's answer ends, if those cookies hold this very string and this very decision; otherwise 0. `stape_consent` is documented
+ *  as the decision in URL-encoded JSON, with its end in seconds. */
+function keptUntil(held: string, string: unknown, { timestamp }: StapeDecision, now: number): number {
   const start = `euconsent-v2=${string}; stape_consent=`;
-  if (!held.startsWith(start)) return false;
+  if (!held.startsWith(start)) return 0;
   try {
-    const said = JSON.parse(decodeURIComponent(held.slice(start.length))) as StapeDecision;
-    return decisionIn(said, now) === 'granted' && said.timestamp === timestamp;
+    const said = JSON.parse(decodeURIComponent(held.slice(start.length))) as StapeDecision & { expires_at?: unknown };
+    return decisionIn(said, now) === 'granted' && said.timestamp === timestamp && typeof said.expires_at === 'number' ? said.expires_at * 1000 : 0;
   } catch {
-    return false;
+    return 0;
   }
 }
 
@@ -203,8 +204,9 @@ export class StapePlatform implements ConsentPlatform {
     if (!string || !answer) return this.become('pending');
     if (string === 'none' || answer === 'none') return this.become('none');
     const held = cookies();
-    if (!keeps(held, tc.tcString, decision, now)) return this.become('pending');
-    this.yes = { string: tc.tcString, cookies: held, until: Math.min(readTcString(tc.tcString)!.updated, Number(decision.timestamp)) + STRING_LASTS_MS };
+    const until = keptUntil(held, tc.tcString, decision, now);
+    if (until <= now) return this.become('pending');
+    this.yes = { string: tc.tcString, cookies: held, until: Math.min(until, readTcString(tc.tcString)!.updated + STRING_LASTS_MS, Number(decision.timestamp) + STRING_LASTS_MS) };
     this.become('granted');
   }
 

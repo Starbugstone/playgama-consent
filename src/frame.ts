@@ -79,7 +79,10 @@ export class BreakFrame implements Breaks {
           this.consent = message.state;
           if (message.state === 'asking') line.stopWaiting();
           else if (message.state === 'pending') line.wait();
-          else line.close();
+          else {
+            if (message.state === 'none') this.quiet();
+            line.close();
+          }
         }
       }, () => {
         if (this.consent === 'granted') this.quietUntil = 0;

@@ -297,6 +297,12 @@ describe('the frame', () => {
     failed.frame.hear({ type: 'consent', state: 'none' });
     failed.frame.hear({ type: 'none' });
     expect(await next(), 'a platform that gave up is one').toBe(0);
+
+    await vi.advanceTimersByTimeAsync(QUIET_MS);
+    void breaks.confirm();
+    page.frames.at(-1)!.hear({ type: 'hello' });
+    page.frames.at(-1)!.hear({ type: 'consent', state: 'none' });
+    expect(await next(), 'also when it was asked to confirm').toBe(0);
   });
 
   it('a new job ends the one before', async () => {
