@@ -86,9 +86,9 @@ export class BreakFrame implements Breaks {
 
   request({ signal, when }: RequestOptions): Promise<Interstitial | null> {
     return new Promise((resolve) => {
+      const moment = Promise.resolve(when).then(() => true, () => false);
       const yes = this.options.yes();
       if (yes === null || signal.aborted) return resolve(null);
-      const moment = Promise.resolve(when).then(() => true, () => false);
       let asked = false;
       let gone: () => void = () => {};
       let shown: Promise<void> | null = null;
@@ -112,7 +112,7 @@ export class BreakFrame implements Breaks {
           this.consent = message.state;
           if (message.state === 'granted') {
             if (!asked) line.stopWaiting(); // ready: the game's own moment may take as long as it likes
-            line.say({ type: 'load' }); // says nothing if the yes has ended meanwhile
+            line.say({ type: 'load', grant: message.grant }); // says nothing if the yes has ended meanwhile
           } else if (!asked) line.wait();
         } else if (message.type === 'ready') {
           line.stopWaiting();

@@ -57,12 +57,14 @@ export class ChoicePlatform implements ConsentPlatform {
   }
 
   get state(): Consent {
-    return this.kept && !this.stands(this.kept) ? 'none' : this.said;
+    this.look();
+    return this.said;
   }
 
   /** The answer in force, or null. */
   get record(): ChoiceRecord | null {
-    return this.kept && this.stands(this.kept) ? this.kept : null;
+    this.look();
+    return this.kept;
   }
 
   start(): void {
@@ -114,6 +116,14 @@ export class ChoicePlatform implements ConsentPlatform {
     if (choice !== meant) return null;
     const record: ChoiceRecord = { choice: meant, accepted: known, at, until, version: notice.version, digest, language, release };
     return this.stands(record) ? record : null;
+  }
+
+  /** An answer that has reached its end, or is no longer what this browser holds, has done so for good. */
+  private look(): void {
+    if (!this.kept || this.stands(this.kept)) return;
+    if (stored() === JSON.stringify(this.kept)) this.drop();
+    this.kept = null;
+    this.said = 'none';
   }
 
   /** One that no longer counts goes at once, so that no later change of the limits or the notice brings it back. */

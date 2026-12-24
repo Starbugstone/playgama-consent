@@ -36,6 +36,8 @@ export const REFUSED_KEY = 'playgama-consent-refused';
 export const ENDED_KEY = 'playgama-consent-ended';
 /** How often a job looks whether it still may go on: an answer can reach its end while an ad is up. */
 export const CHECK_MS = 1000;
+/** How many of those looks a platform may take to check its answer again. */
+export const CHECKS_PAUSED = 5;
 
 /** Throws when the source does not document that it can work with the platform's kind of answer. */
 export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptions): void {
@@ -52,14 +54,19 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
   /** For good: whatever is said later, this job does nothing more. */
   let over = false;
   let wasAllowed = false;
-  /** The game has confirmed, for the grant in force, that the yes still stands. */
-  let load = false;
+  /** Counts the grants: a platform may take one back and give another. */
+  let grant = 0;
+  let inForce = false;
+  /** The grant for which the game has confirmed that the yes still stands. */
+  let loaded = 0;
+  let paused = 0;
   let prepared = false;
   let requested = false;
   let sent = false;
   let show: (() => void) | null = null;
   let watch: ReturnType<typeof setInterval> | undefined;
   const allowed = (): boolean => started && !over && platform.state === 'granted' && heldFor(GRANTED_KEY) === yes;
+  const cleared = (): boolean => allowed() && loaded === grant;
 
   const end = (): void => {
     if (over) return;
@@ -76,13 +83,13 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
   const proceed = (): void => {
     if (over || job !== 'prepare' || !started || platform.state === 'pending') return;
     if (!allowed()) return end();
-    if (!load) return;
-    if (!prepared) source.prepare(allowed);
+    if (!cleared()) return;
+    if (!prepared) source.prepare(cleared);
     prepared = true;
     if (!requested || sent) return;
     sent = true;
     source.request({
-      wanted: allowed,
+      wanted: cleared,
       ready: (put) => {
         show = put;
         say({ type: 'ready' });
@@ -96,7 +103,10 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
   const begin = async (): Promise<void> => {
     const may = await ask(eligible);
     if (over) return;
-    if (may === false) store(ENDED_KEY, id);
+    if (may === false) {
+      clearLocal(); // so that a full storage has room for the word to the other tabs
+      store(ENDED_KEY, id);
+    }
     // what is left from another yes goes first, so that the platform asks; if it can't go, the player's no still waits
     const known = heldFor(GRANTED_KEY) === yes || heldFor(REFUSED_KEY) === yes;
     const clean = may === false || (may === true && !known) ? await wipe() : true;
@@ -106,7 +116,11 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
       return end();
     }
     started = true;
-    watch = setInterval(check, CHECK_MS);
+    watch = setInterval(() => {
+      paused = platform.state === 'pending' ? paused + 1 : 0;
+      if (wasAllowed && paused > CHECKS_PAUSED) end();
+      else check();
+    }, CHECK_MS);
     platform.onChange = () => {
       if (over) return;
       const { state, answered } = platform;
@@ -114,10 +128,12 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
         store(state === 'granted' ? REFUSED_KEY : GRANTED_KEY, null);
         store(state === 'granted' ? GRANTED_KEY : REFUSED_KEY, yes);
       }
-      const may = allowed();
-      wasAllowed ||= may;
-      load &&= may;
-      say({ type: 'consent', state: state === 'granted' && !may ? 'none' : state });
+      const before = inForce;
+      inForce = allowed();
+      wasAllowed ||= inForce;
+      if (inForce && !before) grant++;
+      if (state === 'granted') say(inForce ? { type: 'consent', state, grant } : { type: 'consent', state: 'none' });
+      else say({ type: 'consent', state });
       check();
       proceed();
     };
@@ -141,7 +157,7 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
       yes = message.yes;
       void begin();
     } else if (message.type === 'load' && job === 'prepare') {
-      load = allowed();
+      loaded = message.grant;
       proceed();
     } else if (message.type === 'request' && job === 'prepare') {
       requested = true;
@@ -150,7 +166,7 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
       const put = show;
       show = null;
       try {
-        if (allowed()) return put();
+        if (cleared()) return put();
       } catch {
         /* no ad */
       }
@@ -173,6 +189,14 @@ function heldFor(key: string): string | null {
     return window.localStorage.getItem(key);
   } catch {
     return null;
+  }
+}
+
+function clearLocal(): void {
+  try {
+    window.localStorage.clear();
+  } catch {
+    /* blocked: nothing is held */
   }
 }
 

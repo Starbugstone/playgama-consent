@@ -307,7 +307,9 @@ try {
   own('our window: one purpose is not enough, all of them are, by keyboard too', async ({ tab }) => {
     const t = await tab();
     await t.press('#yes');
+    for (const name of ['Store and read data', 'Count ads']) await t.inside.getByText(name, { exact: true }).click({ force: true }); // ticks nothing unseen
     await t.answer('Choose by purpose');
+    assert.equal(await t.inside.locator('input:checked').count(), 0);
     await t.inside.getByLabel('Count ads').check();
     if (process.env.SHOTS) await t.page.screenshot({ path: `${process.env.SHOTS}/own-purposes.png` });
     await t.inside.getByRole('button', { name: 'Save my choice' }).click();
@@ -416,7 +418,7 @@ try {
     const t = await tab('&language=fr');
     await t.press('#yes');
     await t.inside.getByRole('dialog').waitFor();
-    for (const [width, height] of [[320, 480], [320, 568], [320, 640], [360, 560], [360, 640], [375, 667], [375, 690], [375, 701], [414, 896]]) {
+    for (const [width, height] of [[320, 480], [320, 568], [320, 640], [360, 560], [360, 640], [375, 667], [375, 690], [375, 701], [320, 701], [320, 720], [340, 701], [360, 740], [375, 761], [414, 896]]) {
       await t.page.setViewportSize({ width, height });
       const out = await t.inner().evaluate(async ([texts, width]) => {
         while (innerWidth !== width) await new Promise(requestAnimationFrame);
@@ -442,11 +444,28 @@ try {
     assert.equal(await t.page.locator('iframe').count(), 0);
     assert.deepEqual(await held(), []);
   });
-  own('our window: closed before the game heard the no, it does not ask the same question again', async ({ tab, held }) => {
+  own('and also when the ad host\'s storage is full', async ({ tab, held }) => {
     const t = await tab();
     await t.press('#yes');
-    // the game goes away at the very moment of the answer
+    await t.inside.getByRole('dialog').waitFor();
+    await held(() => {
+      for (let size = 1 << 20, n = 0; size >= 1; ) {
+        try { localStorage.setItem(`filler${n++}`, 'x'.repeat(size)); } catch { size = Math.floor(size / 2); }
+      }
+      try { localStorage.setItem('playgama-consent-ended', 'x'); } catch { return; }
+      throw new Error('not full');
+    });
+    const other = await tab('&who=no');
+    await other.press('#break');
+    await other.log('no ad');
+    await t.log('consent: none');
+    assert.deepEqual(await held(), []);
+  });
+  own('our window: closed before the game heard the no, it does not ask the same question again', async ({ tab, held }) => {
+    const t = await tab();
+    // the game goes away at the very moment of the answer. First in line, so before the game's own listener
     await t.page.evaluate(() => window.addEventListener('message', (e) => e.data.state === 'refused' && e.stopImmediatePropagation(), true));
+    await t.press('#yes');
     await t.answer('Refuse all');
     await t.page.close();
     assert.ok((await held()).includes(KEY));

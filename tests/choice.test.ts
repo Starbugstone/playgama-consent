@@ -96,6 +96,19 @@ describe('our own consent window', () => {
     const { platform } = await open();
     now += 100;
     expect([platform.state, platform.record]).toEqual(['none', null]);
+    expect(local.data.size, 'gone, so that no longer limit revives it').toBe(0);
+    now -= 100; // nor a clock set back
+    expect(platform.state).toBe('none');
+  });
+
+  it('an old answer that ends leaves a newer one alone', async () => {
+    const { platform } = await open();
+    now += 50;
+    await open({ version: '2' });
+    const newer = kept();
+    now += 60;
+    expect(platform.state).toBe('none');
+    expect(kept()).toEqual(newer);
   });
 
   it('an old answer does not come back when answers later last longer', async () => {

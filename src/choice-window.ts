@@ -18,7 +18,7 @@ const STYLE = `
 :where(.consent-choice) :where(.answers) { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 20px; border-top: 1px solid #c9c9d2; }
 :where(.consent-choice) :where(button) { flex: 1 1 130px; min-height: 48px; padding: 8px 12px; border: 2px solid #1b1b1f; border-radius: 8px; background: #fff; color: #1b1b1f; font: 700 16px system-ui, sans-serif; cursor: pointer; }
 :where(.consent-choice) :where(button, a, input):focus-visible { outline: 3px solid #0b4fb3; outline-offset: 2px; }
-@media (max-height: 700px) {
+@media (max-height: 760px), (max-width: 374px) {
   :where(.consent-choice) { font-size: 15px; line-height: 1.35; }
   :where(.consent-choice) :where(.text) { padding: 10px 14px; }
   :where(.consent-choice) :where(h1) { margin-bottom: 4px; font-size: 18px; }
@@ -42,7 +42,7 @@ export function askInWindow(notice: Notice, language: string): Promise<readonly 
     const { name, detail } = text.purposes[id]!;
     const tick = make('input');
     tick.type = 'checkbox';
-    tick.hidden = true;
+    tick.hidden = tick.disabled = true; // disabled too: a press on the label would tick it unseen
     ticks.set(id, tick);
     const label = make('label');
     label.append(tick, make('strong', name));
@@ -103,7 +103,7 @@ export function askInWindow(notice: Notice, language: string): Promise<readonly 
     button(text.refuse, () => answer([]));
     button(text.accept, () => answer(notice.purposes));
     const choose = button(text.choose, () => {
-      ticks.forEach((tick) => (tick.hidden = false));
+      ticks.forEach((tick) => (tick.hidden = tick.disabled = false));
       choose.remove();
       button(text.save, () => answer(notice.purposes.filter((id) => ticks.get(id)!.checked)));
       const [first] = ticks.values();

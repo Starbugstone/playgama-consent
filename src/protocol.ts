@@ -4,14 +4,16 @@ import { VERSION } from './version';
 /** `pending`: not known yet. `asking`: the platform's window is up. `none`: no valid answer, so no. */
 export type Consent = 'pending' | 'asking' | 'granted' | 'refused' | 'none';
 
-/** `yes` names the player's yes in the game. The host holds nothing over from one yes to the next. `load` answers a grant: the
- *  game's yes still stands, so the ad service may be contacted. */
+/** `yes` names the player's yes in the game. The host holds nothing over from one yes to the next. `load` answers one
+ *  grant, by its number: the game's yes still stands, so the ad service may be contacted. */
 export type ToHost =
   | { readonly type: 'confirm' | 'prepare'; readonly yes: string }
-  | { readonly type: 'load' | 'request' | 'show' | 'forget' };
+  | { readonly type: 'load'; readonly grant: number }
+  | { readonly type: 'request' | 'show' | 'forget' };
 
 export type FromHost =
-  | { readonly type: 'consent'; readonly state: Consent }
+  | { readonly type: 'consent'; readonly state: Exclude<Consent, 'granted'> }
+  | { readonly type: 'consent'; readonly state: 'granted'; readonly grant: number }
   | { readonly type: 'hello' | 'ready' | 'rendered' | 'closed' | 'none' | 'forgotten' };
 
 /** Marks this package's messages. Halves whose first two numbers differ do not hear each other, so there is no ad. */

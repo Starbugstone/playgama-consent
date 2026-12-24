@@ -31,7 +31,7 @@ async function readyAd() {
   const r = request();
   r.frame.hear({ type: 'hello' });
   await settle();
-  r.frame.hear({ type: 'consent', state: 'granted' });
+  r.frame.hear({ type: 'consent', state: 'granted', grant: 1 });
   r.frame.hear({ type: 'ready' });
   await settle();
   const shown = vi.fn();
@@ -58,7 +58,7 @@ describe('the frame', () => {
   it('gives an ad, shows it, and is gone afterwards', async () => {
     const r = await readyAd();
     expect(r.frame.said).toEqual([
-      expect.objectContaining({ type: 'prepare', yes: 'a' }), expect.objectContaining({ type: 'request' }), expect.objectContaining({ type: 'load' }),
+      expect.objectContaining({ type: 'prepare', yes: 'a' }), expect.objectContaining({ type: 'request' }), expect.objectContaining({ type: 'load', grant: 1 }),
     ]);
     r.show();
     r.frame.hear({ type: 'rendered' });
@@ -75,7 +75,7 @@ describe('the frame', () => {
     let now: () => void = () => {};
     const r = request(new Promise<void>((resolve) => { now = resolve; }));
     r.frame.hear({ type: 'hello' });
-    r.frame.hear({ type: 'consent', state: 'granted' });
+    r.frame.hear({ type: 'consent', state: 'granted', grant: 1 });
     await vi.advanceTimersByTimeAsync(PATIENCE * 2);
     expect(said()).toEqual(['prepare', 'load']);
     now();
@@ -92,7 +92,7 @@ describe('the frame', () => {
     await settle();
     expect(said()).toEqual(['prepare', 'request']);
     yes = null; // it ended while the host was checking
-    r.frame.hear({ type: 'consent', state: 'granted' });
+    r.frame.hear({ type: 'consent', state: 'granted', grant: 1 });
     await settle();
     expect(said()).toEqual(['prepare', 'request']);
     expect(r.result.ad).toBeNull();
@@ -117,6 +117,10 @@ describe('the frame', () => {
     await settle();
     expect(r.result.ad).toBeNull();
     expect(said()).toEqual(['prepare']);
+    expect(await breaks.request({ signal: AbortSignal.abort(), when: Promise.reject(new Error('called off')) })).toBeNull();
+    yes = null;
+    expect(await breaks.request({ signal: new AbortController().signal, when: Promise.reject(new Error('called off')) })).toBeNull();
+    await new Promise((done) => setTimeout(done, 5));
   });
 
   it('a yes that reaches its end takes the ad off the screen', async () => {
@@ -240,7 +244,7 @@ describe('the frame', () => {
     const quiet = request();
     quiet.frame.hear({ type: 'hello' });
     await settle();
-    quiet.frame.hear({ type: 'consent', state: 'granted' });
+    quiet.frame.hear({ type: 'consent', state: 'granted', grant: 1 });
     await vi.advanceTimersByTimeAsync(PATIENCE);
     expect(quiet.result.ad).toBeNull();
 
@@ -280,7 +284,7 @@ describe('asking for consent', () => {
     await vi.advanceTimersByTimeAsync(PATIENCE * 100); // the player reads
     c.frame.hear({ type: 'consent', state: 'pending' });
     expect(c.result.consent).toBeUndefined();
-    c.frame.hear({ type: 'consent', state });
+    c.frame.hear(state === 'granted' ? { type: 'consent', state, grant: 1 } : { type: 'consent', state });
     await settle();
     expect(c.result.consent).toBe(state);
     expect(breaks.consent).toBe(state);
@@ -305,7 +309,7 @@ describe('asking for consent', () => {
   it('does not count for a yes withdrawn meanwhile, nor when the game stops waiting', async () => {
     const c = await confirm();
     yes = null;
-    c.frame.hear({ type: 'consent', state: 'granted' });
+    c.frame.hear({ type: 'consent', state: 'granted', grant: 1 });
     await settle();
     expect(c.result.consent).toBe('none');
     yes = 'a';

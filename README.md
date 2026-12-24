@@ -68,7 +68,8 @@ Good to know:
   `forget`.
 - The host contacts the ad service only after your game has confirmed that its yes still stands. Both sides look again every
   second, so a yes or a consent that reaches its end takes the ad off the screen.
-- A job that has lost its permission is over for good. Only a platform that checks its answer again (`pending`) is waited for.
+- A job that has lost its permission is over for good. Only a platform that checks its answer again (`pending`) is waited for,
+  five seconds at most. An ad that should appear just then doesn't.
 - `request({ signal, when })` checks consent and loads the SDK first, and asks for the ad once `when` resolves.
 - `patienceMs` is the longest silence: a frame that does not load, an `eligible` rule or a platform that says nothing, an ad that
   is asked for and does not come, or one that is shown and never draws. Once consent is confirmed, `when` may take as long as
