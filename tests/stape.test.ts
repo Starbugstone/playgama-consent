@@ -369,21 +369,42 @@ describe('the two windows', () => {
     });
   });
 
-  it('a new decision beside the old string is not over for that', () => {
-    const s = stape();
+  it('an ended decision stays ended beside a string written anew', () => {
+    const [jar, page] = [{ text: '' }, { localStorage: memory() }];
+    const s = visit(jar, page, ENDS[2]!);
+    vi.setSystemTime(NOW + 5000);
+    expect(s.platform.state).toBe('none');
+    vi.setSystemTime(NOW + 1000);
+    expect(visit(jar, page, ['', NOW + 1000, NOW, NOW / 1000 + 5]).platform.state).toBe('pending');
+  });
+
+  it('an ended string stays ended beside a decision written anew', () => {
+    const [jar, page] = [{ text: '' }, { localStorage: memory() }];
+    const s = visit(jar, page, ENDS[0]!);
+    vi.setSystemTime(NOW + 5000);
+    expect(s.platform.state).toBe('none');
+    vi.setSystemTime(NOW + 1000);
+    expect(visit(jar, page, ['', ENDS[0]![1], NOW + 500, undefined]).platform.state).toBe('pending');
+  });
+
+  it.each([['', false], [' and the storage is full', true]])('a new decision beside the old string is not over for that%s', (_, full) => {
+    const local = memory();
+    local.setItem(GRANTED_KEY, 'a');
+    if (full) local.setItem = () => { throw new Error('full'); };
+    const s = stape(undefined, undefined, undefined, { localStorage: local });
     s.jar.text = `euconsent-v2=${tc({}, { updated: NOW - STRING_LASTS_MS }).tcString}`;
     s.ask();
     s.jar.text = `euconsent-v2=${tc({}, { updated: NOW - STRING_LASTS_MS }).tcString}`;
     s.on.change(answeredNow());
     expect(s.platform.state).toBe('pending');
     s.on.tcf(tc());
-    expect(s.platform.state).toBe('granted');
+    expect([s.platform.state, local.getItem(GRANTED_KEY)]).toEqual(['granted', 'a']);
   });
 
   it('a yes that another tab has seen end is over here too', () => {
     const [jar, page] = [{ text: '' }, { localStorage: memory() }];
     const s = visit(jar, page, ENDS[2]!);
-    page.localStorage.setItem(`${STAPE_ENDED_KEY}${NOW}-${tc().tcString}`, '1');
+    page.localStorage.setItem(`${STAPE_ENDED_KEY}${NOW}`, '1');
     expect(s.platform.state).toBe('none');
   });
 

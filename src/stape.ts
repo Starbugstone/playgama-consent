@@ -64,16 +64,16 @@ export function stringIn(tc: TcData, vendors: readonly number[], now: number): '
  *  `stape_consent`. */
 const cookies = (): string => document.cookie.split(/; */).filter((c) => /^(stape_consent|euconsent-v2)=/.test(c)).sort().join('; ');
 
-/** With the decision's time and the string behind it: an answer that this host has seen end. A clock set back doesn't bring it back, on later
- *  visits neither. Each has a note of its own, as another tab may be noting a newer one, and the cookies are left alone, as another
- *  tab may be writing a newer answer there. A new yes clears the notes with the rest of the host. */
+/** With what has ended behind it: a decision by its time, or every string of one date. A clock set back doesn't bring it back, on later
+ *  visits neither, nor does the other half written anew. Each has a note of its own, as another tab may be noting a newer one, and the
+ *  cookies are left alone, as another tab may be writing a newer answer there. A new yes clears the notes with the rest of the host. */
 export const STAPE_ENDED_KEY = 'playgama-consent-stape-ended-';
 
-/** A yes as those cookies keep it: which one it is, and when it ends. */
+/** A yes as those cookies keep it, and when each half of it ends. */
 interface Kept {
   readonly string: string;
   readonly timestamp: number;
-  readonly until: number;
+  readonly ends: readonly { readonly note: string; readonly at: number }[];
 }
 
 /** `stape_consent` is documented as the decision in URL-encoded JSON, with its end in seconds. Null for anything but a whole yes. */
@@ -85,26 +85,33 @@ function keptIn(held: string): Kept | null {
     const said = JSON.parse(decodeURIComponent(text!)) as StapeDecision & { expires_at?: unknown };
     const { timestamp, expires_at: end } = said;
     if (typeof timestamp !== 'number' || typeof end !== 'number' || decisionIn(said, timestamp) !== 'granted') return null;
-    return { string: string!, timestamp, until: Math.min(end * 1000, updated + STRING_LASTS_MS, timestamp + STRING_LASTS_MS) };
+    const stringEnds = updated + STRING_LASTS_MS;
+    if (timestamp >= stringEnds) return null; // a new decision, still beside the string of an old one
+    return {
+      string: string!, timestamp,
+      ends: [
+        { note: `${STAPE_ENDED_KEY}${timestamp}`, at: Math.min(end * 1000, timestamp + STRING_LASTS_MS) },
+        { note: `${STAPE_ENDED_KEY}string-${updated}`, at: stringEnds },
+      ],
+    };
   } catch {
     return null;
   }
 }
 
-const name = ({ timestamp, string }: Kept): string => `${timestamp}-${string}`;
-
 function ended(answer: Kept, now: number): boolean {
-  const note = STAPE_ENDED_KEY + name(answer);
-  let noted = false;
-  try {
-    if (now < answer.until) return window.localStorage.getItem(note) !== null;
-    window.localStorage.setItem(note, '1');
-    noted = window.localStorage.getItem(note) !== null; // some browsers drop a write without a word
-  } catch {
-    /* full or blocked */
-  }
-  if (!noted) withoutNote(answer);
-  return true;
+  const over = answer.ends.map(({ note, at }) => {
+    try {
+      if (window.localStorage.getItem(note) !== null) return 'noted';
+      if (now < at) return 'no';
+      window.localStorage.setItem(note, '1');
+      return window.localStorage.getItem(note) === null ? 'not noted' : 'noted'; // some browsers drop a write without a word
+    } catch {
+      return 'not noted'; // full or blocked
+    }
+  });
+  if (over.includes('not noted')) withoutNote(answer);
+  return over.some((it) => it !== 'no');
 }
 
 /** Then the grant goes, so that nothing counts before the host is cleared and the player asked again. If the cookies hold another
@@ -112,7 +119,7 @@ function ended(answer: Kept, now: number): boolean {
 function withoutNote(answer: Kept): void {
   try {
     const kept = keptIn(cookies());
-    if (kept && name(kept) === name(answer)) window.localStorage.removeItem(GRANTED_KEY);
+    if (kept?.timestamp === answer.timestamp && kept.string === answer.string) window.localStorage.removeItem(GRANTED_KEY);
   } catch {
     /* blocked: then no grant counts */
   }
