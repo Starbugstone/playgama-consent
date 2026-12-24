@@ -53,7 +53,15 @@ describe('the TC string', () => {
     expect(readTcString(core({ tail: `${tail}000001` }))).toBeNull();
   });
 
-  it.each([undefined, null, 7, {}, '', 'preview', core().slice(0, 20), `${core()} `, `${core()}.`, `${core()}.A`, `${core()}.IA`, core({ tail: '' }), core({ version: 1 }), core({ version: 3 })])('nothing else is one: %s', (value) => {
+  it("reads the other segments in full, each kind once", () => {
+    const [, vendors, publisher] = IAB_EXAMPLE.split('.');
+    for (const good of [vendors, publisher, `${vendors}.${publisher}`]) expect(readTcString(`${core()}.${good}`), good).not.toBeNull();
+    for (const bad of ['A', 'IA', 'YAAA', 'I__w', `${vendors}.${vendors}`, `${publisher}.${publisher}`, vendors!.slice(0, -5), `${publisher}AAAA`, 'gAAAAAAAAAAA']) {
+      expect(readTcString(`${core()}.${bad}`), bad).toBeNull();
+    }
+  });
+
+  it.each([undefined, null, 7, {}, '', 'preview', core().slice(0, 20), `${core()} `, `${core()}.`, core({ tail: '' }), core({ version: 1 }), core({ version: 3 })])('nothing else is one: %s', (value) => {
     expect(readTcString(value)).toBeNull();
   });
 });

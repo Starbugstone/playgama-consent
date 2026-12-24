@@ -17,8 +17,12 @@ export interface HostOptions {
   readonly source: AdSource;
 }
 
-/** Which of the game's yeses the storage on this host belongs to. */
-export const YES_KEY = 'playgama-consent-yes';
+/**
+ * Names the player's yes for which the platform asked on this host, in its own window, and was told yes. No other grant
+ * counts: whatever a platform still remembers from before a no, and wherever it remembers it, is not an answer to a new
+ * yes.
+ */
+export const GRANTED_KEY = 'playgama-consent-granted';
 
 export function serveFrame({ gameOrigin, platform, source }: HostOptions): void {
   const id = window.location.hash.slice(1);
@@ -26,10 +30,11 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
   const say = (message: FromHost): void => window.parent.postMessage(wrap(id, message), gameOrigin);
   /** The player's yes that this frame works for. */
   let yes = '';
-  const allowed = (): boolean => platform.state === 'granted' && owner() === yes;
+  let asked = false;
+  const allowed = (): boolean => platform.state === 'granted' && grantedFor() === yes;
   let job: 'confirm' | 'prepare' | null = null;
   let requested = false;
-  let asked = false;
+  let sent = false;
   let show: (() => void) | null = null;
 
   const proceed = (): void => {
@@ -37,8 +42,8 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
     if (platform.state === 'pending') return;
     if (!allowed()) return say({ type: 'none' });
     source.prepare(allowed);
-    if (!requested || asked) return;
-    asked = true;
+    if (!requested || sent) return;
+    sent = true;
     source.request({
       wanted: allowed,
       ready: (put) => {
@@ -60,19 +65,14 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
     } else if ((message.type === 'confirm' || message.type === 'prepare') && !job) {
       job = message.type;
       yes = message.yes;
-      void belongTo(yes).then((done) => {
-        if (!done) return say({ type: 'none' });
-        platform.onChange = () => {
-          if (owner() !== yes) {
-            // the player has changed their mind in another tab: what was just answered here must not count for the new yes
-            void wipe();
-            return say({ type: 'none' });
-          }
-          say({ type: 'consent', state: platform.state });
-          proceed();
-        };
-        platform.start();
-      });
+      platform.onChange = () => {
+        if (platform.state === 'asking') asked = true;
+        if (platform.state === 'granted' && asked) remember(yes);
+        say({ type: 'consent', state: platform.state === 'granted' && !allowed() ? 'none' : platform.state });
+        proceed();
+      };
+      // so that the platform asks: a grant for another yes would not count
+      void (grantedFor() === yes ? Promise.resolve() : wipe()).then(() => platform.start());
     } else if (message.type === 'request' && job === 'prepare') {
       requested = true;
       proceed();
@@ -90,36 +90,34 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
   say({ type: 'hello' });
 }
 
-const owner = (): string | null => {
+function grantedFor(): string | null {
   try {
-    return window.localStorage.getItem(YES_KEY);
+    return window.localStorage.getItem(GRANTED_KEY);
   } catch {
     return null;
   }
-};
+}
 
-/** An answer given for another yes never counts: the player has said no in between, or was asked afresh. This holds even
- *  if the clearing after that no never reached this host. False when it can't be made sure of. */
-async function belongTo(yes: string): Promise<boolean> {
-  if (owner() === yes) return true;
-  if (!(await wipe())) return false;
+function remember(yes: string): void {
   try {
-    window.localStorage.setItem(YES_KEY, yes);
+    window.localStorage.setItem(GRANTED_KEY, yes);
   } catch {
-    return false;
+    /* blocked or full: then no grant counts */
   }
-  return owner() === yes;
 }
 
 /** Local and session storage, IndexedDB, and the cookies set for this host at the root path. Without a Domain attribute a
- *  cookie is removed here only, never from the parent domain. False when any of it may be left. */
+ *  cookie is removed here only, never from the parent domain. False when a removal is known to have failed. */
 async function wipe(): Promise<boolean> {
   try {
     window.localStorage.clear();
     window.sessionStorage.clear();
     for (const pair of document.cookie.split(';')) {
       const name = pair.split('=')[0]!.trim();
-      if (name) document.cookie = `${name}=; Max-Age=0; Path=/`;
+      if (!name) continue;
+      // names starting with __Host- or __Secure- need the first, and partitioned cookies the second
+      document.cookie = `${name}=; Max-Age=0; Path=/; Secure`;
+      document.cookie = `${name}=; Max-Age=0; Path=/; Secure; SameSite=None; Partitioned`;
     }
     const names = (await window.indexedDB.databases()).flatMap(({ name }) => name ?? []);
     const removed = await Promise.all(names.map((name) => new Promise<boolean>((resolve) => {

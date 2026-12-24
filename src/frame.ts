@@ -208,10 +208,11 @@ class Line {
   private readonly listen = (e: MessageEvent<unknown>): void => {
     if (e.source !== this.frame.contentWindow || e.origin !== this.origin) return;
     const message = unwrap<FromHost>(e.data, this.id);
-    // one hello, first: a frame that loads again part-way has lost its job
-    if (!message || (message.type === 'hello') === this.greeted) return;
+    if (!message) return;
     this.check();
     if (this.closed) return;
+    if (message.type === 'hello' && this.greeted) return this.close(); // it has loaded again and lost its job
+    if (message.type !== 'hello' && !this.greeted) return;
     if (message.type === 'hello') {
       this.greeted = true;
       this.stopWaiting();

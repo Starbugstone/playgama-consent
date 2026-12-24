@@ -18,12 +18,11 @@ const MOST_PADDING = 23;
 export function readTcString(value: unknown): TcCore | null {
   if (typeof value !== 'string' || !/^[\w-]+(\.[\w-]+)*$/.test(value)) return null;
   const [core, ...others] = value.split('.').map(reader);
-  // disclosed vendors, allowed vendors, publisher purposes
-  if (others.some((segment) => ![1, 2, 3].includes(segment.number(0, 3)) || segment.length < 20)) return null;
+  const kinds = others.map((segment) => segment.number(0, 3));
+  if (new Set(kinds).size < kinds.length || !others.every((segment, i) => fits(segment, endOfOther(segment, kinds[i]!)))) return null;
   const { number, length } = core!;
   if (length < FIXED_BITS || number(0, 6) !== 2) return null;
-  const end = endOfCore(core!);
-  if (end > length || length - end > MOST_PADDING || number(end, length - end) !== 0) return null;
+  if (!fits(core!, endOfCore(core!))) return null;
   const purposes = new Set<number>();
   for (let p = 1; p <= 24; p++) if (number(151 + p, 1)) purposes.add(p);
   return { updated: number(42, 36) * 100, serviceSpecific: number(138, 1) === 1, purposes };
@@ -46,17 +45,30 @@ function reader(segment: string): Bits {
   };
 }
 
+/** The segment ends where its fields do, but for padding. */
+const fits = ({ number, length }: Bits, end: number): boolean => end <= length && length - end <= MOST_PADDING && number(end, length - end) === 0;
+
+/** Disclosed vendors, allowed vendors, or the publisher's own purposes. */
+function endOfOther(segment: Bits, kind: number): number {
+  if (kind === 1 || kind === 2) return endOfVendors(segment, 3);
+  return kind === 3 ? 57 + 2 * segment.number(51, 6) : Infinity;
+}
+
+function endOfRanges({ number, length }: Bits, at: number): number {
+  let end = at + 12;
+  for (let left = number(at, 12); left > 0 && end <= length; left--) end += number(end, 1) ? 33 : 17;
+  return end;
+}
+
+/** A list of vendors, by range or one bit each. */
+const endOfVendors = (segment: Bits, at: number): number =>
+  segment.number(at + 16, 1) ? endOfRanges(segment, at + 17) : at + 17 + segment.number(at, 16);
+
 /** Vendors with consent, vendors with legitimate interest, then the publisher's restrictions. */
-function endOfCore({ number, length }: Bits): number {
-  const ranges = (at: number): number => {
-    let end = at + 12;
-    for (let left = number(at, 12); left > 0 && end <= length; left--) end += number(end, 1) ? 33 : 17;
-    return end;
-  };
-  let at = FIXED_BITS;
-  for (let list = 0; list < 2; list++) at = number(at + 16, 1) ? ranges(at + 17) : at + 17 + number(at, 16);
-  let left = number(at, 12);
+function endOfCore(core: Bits): number {
+  let at = endOfVendors(core, endOfVendors(core, FIXED_BITS));
+  let left = core.number(at, 12);
   at += 12;
-  for (; left > 0 && at <= length; left--) at = ranges(at + 8);
+  for (; left > 0 && at <= core.length; left--) at = endOfRanges(core, at + 8);
   return at;
 }

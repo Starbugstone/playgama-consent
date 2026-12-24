@@ -91,8 +91,10 @@ export class StoredPreference {
   private kept(): Kept | null {
     const { unstored } = this;
     if (unstored?.choice === 'denied') return unstored;
-    // an unstored yes gives way to anything stored since, such as a no from another tab
-    return this.stored() ?? unstored;
+    const stored = this.stored();
+    // an unstored yes gives way for good to anything stored since, such as a no from another tab
+    if (stored) this.unstored = null;
+    return stored ?? unstored;
   }
 
   private stored(): Kept | null {

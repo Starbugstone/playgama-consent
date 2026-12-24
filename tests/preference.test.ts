@@ -70,6 +70,8 @@ describe('the preference', () => {
     expect(full.yes()).not.toBeNull();
     make(s).choose('denied');
     expect(full.answer?.choice).toBe('denied');
+    s.data.clear(); // another tab's next no could not be stored either
+    expect(full.yes()).toBeNull();
   });
 
   it('blocked storage never throws', () => {

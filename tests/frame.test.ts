@@ -87,15 +87,22 @@ describe('the frame', () => {
     expect(r.shown).not.toHaveBeenCalled();
   });
 
-  it('says nothing to a frame that has not said hello, or says it twice', async () => {
+  it('hears nothing before hello, and ends the job of a frame that loads again', async () => {
     const r = request();
     r.frame.hear({ type: 'ready' });
     await settle();
     expect(r.result.ad).toBeUndefined();
     r.frame.hear({ type: 'hello' });
+    await settle();
     r.frame.hear({ type: 'hello' });
     await settle();
     expect(said()).toEqual(['prepare', 'request']);
+    expect(r.result.ad).toBeNull();
+    const consent = breaks.confirm();
+    page.frames[1]!.hear({ type: 'hello' });
+    page.frames[1]!.hear({ type: 'consent', state: 'asking' });
+    page.frames[1]!.hear({ type: 'hello' });
+    expect(await consent).toBe('none');
   });
 
   it.each(['before hello', 'before the ad', 'on screen'])('aborting %s ends it at once, and late words change nothing', async (moment) => {

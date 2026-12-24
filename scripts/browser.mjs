@@ -119,6 +119,33 @@ try {
     assert.equal(await other.evaluate(async () => (await breaks.request({ signal: new AbortController().signal })) && 'an ad'), null);
     await other.close();
   });
+  await step('what a platform remembers in one tab, or in a cookie, cannot answer for a new yes', async () => {
+    await press('#yes');
+    await frame.getByText('Accept').click();
+    await log('consent: granted');
+    // this tab's own session, and a cookie that is hard to remove
+    await press('#break');
+    await frame.getByText('Close').waitFor();
+    await page.frames().find((f) => f.url().startsWith(host)).evaluate(() => {
+      sessionStorage.setItem('stand-in-platform', 'granted');
+      document.cookie = '__Host-stand-in=1; Path=/; Secure';
+    });
+    await frame.getByText('Close').click();
+    await log('back in the game');
+    const other = await context.newPage();
+    await other.goto(address);
+    assert.equal(await other.evaluate(async () => {
+      preference.choose('denied');
+      const forgotten = await breaks.forget();
+      preference.choose('granted');
+      return `${forgotten} ${await breaks.request({ signal: new AbortController().signal })} ${breaks.consent}`;
+    }), 'true null asking');
+    await other.close();
+    await press('#break');
+    await log('no ad');
+    const cookies = await context.cookies(host);
+    assert.deepEqual(cookies.filter((c) => c.name.startsWith('__Host')), []);
+  });
   await step('forgetting clears the ad host and nothing of the game', async () => {
     await press('#yes');
     await frame.getByText('Accept').click();

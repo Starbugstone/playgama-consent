@@ -57,8 +57,9 @@ const breaks = new BreakFrame({
 
 Good to know:
 
-- `yes` returns an id that differs for every yes. The ad host clears itself before it serves a different id. A no followed
-  by a new yes is therefore always asked in full, even from another tab or after a failed `forget`.
+- `yes` returns an id that differs for every yes. The ad host counts a grant only if the platform's window asked for that
+  same id there. A no followed by a new yes is therefore always asked in full, even from another tab or after a failed
+  `forget`.
 - `request({ signal, when })` checks consent and loads the SDK first, and asks for the ad once `when` resolves.
 - `patienceMs` is the longest silence: a frame that does not load, a platform that shows nothing, an ad that is asked for and
   does not come, or one that is shown and never draws.
@@ -74,7 +75,7 @@ Good to know:
 
 One host per game and stage, such as `breaks.my-game.example`. It serves this page and `ads.txt`, and nothing else: no
 login, no save, no other content. `forget` clears its local and session storage, its IndexedDB databases, and its own
-cookies at the root path. If any of that fails, or the browser blocks storage there, the host gives no ad.
+cookies at the root path. If the browser blocks storage there, the host gives no ad.
 
 ```ts
 import { PlaygamaSource, TcfPlatform, serveFrame } from 'playgama-consent/host';
@@ -91,6 +92,8 @@ serveFrame({
 
 - **`playgama` is required.** Playgama is not on the IAB vendor list (version 190, 2026-12-17), so a consent string can't
   name it. The answer takes your platform's own call for vendors that you add.
+- **The platform must keep its answer on this host only**, not in a cookie of the parent domain. An answer that survives
+  `forget` is not believed for a new yes, so that player would never see an ad again.
 - **What counts as a yes:** GDPR marked as applying, consent for this site only, a complete consent string less than 396 days old,
   and purposes 1, 2 and 7 (store and read data on the device, choose ads with limited data, measure ads) in both the string
   and the platform's data. Set the platform to ask every visitor.

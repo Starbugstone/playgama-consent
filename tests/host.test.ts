@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { YES_KEY, serveFrame } from '../src/host';
+import { GRANTED_KEY, serveFrame } from '../src/host';
 import type { AdEvents } from '../src/playgama';
 import type { Consent } from '../src/protocol';
 import { hostPage, memory, settle } from './world';
@@ -22,9 +22,16 @@ function serve(local = memory(), databases?: Parameters<typeof hostPage>[1]) {
   return { ...page, platform, source, heard: () => page.said.map((m) => (m.type === 'consent' ? m.state : m.type)) };
 }
 
+/** A host where the platform has asked for the yes `a`, and was told yes. */
+const agreed = () => {
+  const local = memory();
+  local.setItem(GRANTED_KEY, 'a');
+  return local;
+};
+
 /** As far as an ad that is ready. */
 async function ready() {
-  const h = serve();
+  const h = serve(agreed());
   h.hear({ type: 'prepare', yes: 'a' });
   await settle();
   h.platform.say('granted');
@@ -76,7 +83,7 @@ describe('the ad host', () => {
   });
 
   it('loads the SDK on a yes, and asks for one ad when told to', async () => {
-    const h = serve();
+    const h = serve(agreed());
     h.hear({ type: 'prepare', yes: 'a' });
     await settle();
     h.platform.say('granted');
@@ -116,35 +123,48 @@ describe('the ad host', () => {
     expect(h.heard().at(-1)).toBe('none');
   });
 
-  it('what was stored for one yes is gone before the platform starts for another', async () => {
-    const local = memory();
-    local.setItem(YES_KEY, 'a');
-    local.setItem('platform', 'granted');
-    const same = serve(local);
-    same.hear({ type: 'prepare', yes: 'a' });
-    await settle();
-    expect(local.getItem('platform')).toBe('granted');
-
-    const other = serve(local);
-    other.platform.start = () => void expect(local.getItem('platform')).toBeNull();
-    other.hear({ type: 'prepare', yes: 'b' });
-    await settle();
-    expect([...local.data]).toEqual([[YES_KEY, 'b']]);
-    expect.assertions(3);
-  });
-
-  it('a window answered after the player changed their mind in another tab does not count for the new yes', async () => {
+  it('a grant counts only when the platform asked here for the same yes', async () => {
     const h = serve();
-    h.hear({ type: 'confirm', yes: 'a' });
+    h.local.setItem('platform', 'old');
+    h.platform.start = () => void expect(h.local.data.size, 'cleared first, so that it asks').toBe(0);
+    h.hear({ type: 'confirm', yes: 'b' });
     await settle();
     h.platform.say('asking');
-    h.local.clear(); // the other tab's no, then its new yes
-    h.local.setItem(YES_KEY, 'b');
-    h.local.setItem('platform', 'granted'); // this window's late answer
+    h.platform.say('pending');
     h.platform.say('granted');
+    expect(h.heard()).toEqual(['hello', 'asking', 'pending', 'granted']);
+    expect([...h.local.data]).toEqual([[GRANTED_KEY, 'b']]);
+
+    const later = serve(h.local);
+    later.hear({ type: 'prepare', yes: 'b' });
     await settle();
-    expect(h.heard()).toEqual(['hello', 'asking', 'none']);
-    expect(h.local.data.size).toBe(0);
+    later.platform.say('granted');
+    expect(later.source.prepared).toBe(1);
+    expect(h.local.data.size).toBe(1);
+  });
+
+  it.each(['confirm', 'prepare'] as const)('a platform that grants a new yes without asking is not believed: %s', async (type) => {
+    // it kept an old answer somewhere this host cannot clear: the parent domain, this tab's session, its own servers
+    const h = serve(agreed(), new Map([['open', 'blocked']]));
+    h.hear({ type, yes: 'b' });
+    h.hear({ type: 'request' });
+    await settle();
+    h.platform.say('granted');
+    expect(h.heard().slice(0, 2)).toEqual(['hello', 'none']);
+    expect(h.source.prepared + h.source.asked.length).toBe(0);
+  });
+
+  it('a window answered late, for a yes that no longer stands, does not count for the new one', async () => {
+    const late = serve();
+    late.hear({ type: 'confirm', yes: 'a' });
+    await settle();
+    late.platform.say('asking');
+    late.platform.say('granted');
+    const now = serve(late.local);
+    now.hear({ type: 'prepare', yes: 'b' });
+    await settle();
+    now.platform.say('granted');
+    expect(now.source.prepared).toBe(0);
   });
 
   it('a no in another tab stops an ad under way', async () => {
@@ -155,17 +175,19 @@ describe('the ad host', () => {
     expect(h.show).not.toHaveBeenCalled();
   });
 
-  it('what cannot be cleared is never relied on, nor said to be forgotten', async () => {
+  it('without storage no grant counts', async () => {
     const full = memory();
     full.setItem = () => { throw new Error('full'); };
-    for (const page of [() => serve(memory(), new Map([['free', 'free'], ['open', 'blocked']])), () => serve(full)]) {
-      const h = page();
-      h.hear({ type: 'prepare', yes: 'a' });
-      await settle();
-      expect(h.platform.starts).toBe(0);
-      expect(h.heard()).toEqual(['hello', 'none']);
-    }
-    const h = serve(memory(), new Map([['open', 'blocked']]));
+    const h = serve(full);
+    h.hear({ type: 'confirm', yes: 'a' });
+    await settle();
+    h.platform.say('asking');
+    h.platform.say('granted');
+    expect(h.heard()).toEqual(['hello', 'asking', 'none']);
+  });
+
+  it('a clearing that failed is not said to be done', async () => {
+    const h = serve(memory(), new Map([['free', 'free'], ['open', 'blocked']]));
     h.hear({ type: 'forget' });
     await settle();
     expect(h.heard()).toEqual(['hello', 'none']);
@@ -180,7 +202,7 @@ describe('the ad host', () => {
     await settle();
     expect(databases.size).toBe(0);
     expect(h.local.data.size).toBe(0);
-    expect(h.cookies).toEqual(['left=; Max-Age=0; Path=/']); // no Domain: the parent domain's cookies stay
+    expect(h.cookies).toEqual(['left=; Max-Age=0; Path=/; Secure', 'left=; Max-Age=0; Path=/; Secure; SameSite=None; Partitioned']); // no Domain
     expect(h.platform.starts).toBe(0);
     expect(h.heard()).toEqual(['hello', 'forgotten']);
   });

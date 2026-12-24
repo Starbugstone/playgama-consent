@@ -18,7 +18,7 @@ const platform = {
   onChange() {},
   say(state) { platform.state = state; platform.onChange(); },
   start() {
-    const kept = localStorage.getItem('stand-in-platform');
+    const kept = localStorage.getItem('stand-in-platform') ?? sessionStorage.getItem('stand-in-platform');
     if (kept) return platform.say(kept);
     const answer = (state) => () => { localStorage.setItem('stand-in-platform', state); platform.say(state); };
     platform.say('asking');
