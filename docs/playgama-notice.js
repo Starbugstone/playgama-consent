@@ -19,7 +19,8 @@ export const notice = {
     },
     // Every other company that gets data. For Starter, Playgama names none, but its data agreement allows "demand partners, bidders".
   ],
-  // If Playgama also builds an advertising profile on Starter, that is a purpose of its own here, and the texts change.
+  // Playgama's data agreement also names profiles and personalised ads, passing data to bidders, and improving its services and
+  // models. Before `data` below is filled in, Playgama has to say which of them hold on Starter. Profiles would be a purpose of their own here.
   purposes: ['device', 'ads', 'measure'],
   texts: {
     en: {
@@ -33,7 +34,7 @@ export const notice = {
       needed: 'An ad needs all three. If you leave one out, you see no ads.',
       refusing: 'If you refuse, you see no ads and the game stays the same.',
       withdrawing: 'You can change your mind at any time in the game’s settings.',
-      // What the SDK stores and for how long (90 days is documented for another product, `_pgid` in Prebid), how long Playgama keeps
+      // Which of those further purposes hold, on what legal ground, and how to object to the last. What the SDK stores and for how long (90 days is documented for another product, `_pgid` in Prebid), how long Playgama keeps
       // the rest, and the safeguards for the United Arab Emirates and the United States. Then: "Next, a window by Stape asks about
       // the companies on the IAB list. Stape logs that answer for three years, with your country and this page's domain."
       data: UNKNOWN,

@@ -38,7 +38,7 @@ One host per game and stage, such as `breaks.my-game.example` for a game on `my-
 | Setting | Value | Why |
 | --- | --- | --- |
 | Consent scope | **This subdomain only** | With "All subdomains" one answer counts for every site of the domain, and a no in the game can't remove it. The package then refuses every new yes |
-| Consent cookie name | `stape_consent`, the default | The package checks that it is gone after a withdrawal |
+| Consent cookie name | `stape_consent`, the default | The package reads the player's decision there, and checks that it is gone after a withdrawal. Under another name no yes counts |
 | IAB TCF | on | |
 | Regulation and model | GDPR and blocking consent, in every region where ads are wanted | Stape treats visitors outside the configured regions as having agreed, without asking. The package doesn't: they get no ad |
 | Hide the banner from bots | off, and the default for bots "Denied" | A real player taken for a bot would see no window |
@@ -117,7 +117,8 @@ From public pages, read on 24 December 2026. None of it was asked of Playgama.
 | Playgama's IAB number | none | [Prebid's page](https://docs.prebid.org/dev-docs/bidders/playgama.html): "Playgama has no IAB GVL ID yet." The IAB list, version 190, agrees |
 | Who shows ads on Starter | "Playgama DSP, Playgama's own advertising platform" | [Playgama's blog, 11 December 2026](https://playgama.com/blog/main/playgama-opens-its-ad-network-to-any-game-site-and-lets-owners-manage-it-from-their-ai-assistant/) |
 | Other companies on Starter | none named. Partners in Prebid and Google come with full partnership, but the data agreement allows "demand partners, bidders" at any time | the same page, and the [data agreement](https://playgama.com/publisher-dpa), annex 1 |
-| Purposes | for its `_pgid` cookie of 90 days in Prebid: 1, 2, 3, 4 and 7, so also a profile and personalised ads. For the SDK, not stated. Starter "serves non-personalized ads" | [Prebid's disclosure](https://github.com/prebid/Prebid.js/blob/master/metadata/disclosures/modules/playgamaBidAdapterDisclosure.json), [FAQ](https://wiki.playgama.com/playgama-ad) |
+| Purposes of the SDK | in Playgama's own words, no IAB numbers: ad requests and auctions, choosing ads from limited and technical data, **advertising profiles and personalised ads, passing data to demand partners and bidders**, measuring and reporting, **improving its services and models** (this one on legitimate interest). "As applicable": which of them hold on Starter isn't said, but Starter "serves non-personalized ads" | data agreement, annex 1, and the [FAQ](https://wiki.playgama.com/playgama-ad) |
+| Purposes by IAB number | only for the `_pgid` cookie of its Prebid adapter, 90 days: 1, 2, 3, 4 and 7 | [Prebid's disclosure](https://github.com/prebid/Prebid.js/blob/master/metadata/disclosures/modules/playgamaBidAdapterDisclosure.json) |
 | How long data is kept | "only for as long as necessary", no period | data agreement, annex 1 |
 | Test ads for the SDK | none documented | |
 | Test ads for Prebid | publisher `playgama-test`, units `banner-300x250` and `video-outstream`: "answered by Playgama's own house creative, never by demand partners; nothing is billed" | [Prebid.js](https://github.com/prebid/Prebid.js/blob/master/modules/playgamaBidAdapter.md) |
