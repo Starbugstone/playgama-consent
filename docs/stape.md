@@ -62,8 +62,10 @@ about 300 a day, and probably fewer: the loader's own requests count too. **Abov
 automatic upgrades off. The game then goes on without ads: no window, no error, nothing to press. So watch the count, and don't open this
 to all players on the free plan.
 
-**Several games.** The free plan has one platform per container. Check in the dashboard whether that one may serve all your ad
-hosts, with separate answers.
+**Several games.** The free plan has one platform per container. Its scope setting "This subdomain only" is described as a separate choice on each
+subdomain of the configured domain, so one configuration for the root domain is meant to serve all the ad hosts, each with its own answers. Nothing in Stape's
+terms forbids it. They leave it to you that one text, one list of companies and one set of purposes is true for every game. If a
+game differs in any of them, for example because it is for children, it can't share the configuration.
 
 ## The page
 
@@ -98,6 +100,28 @@ serveFrame({
 
 What counts as a yes from Stape is in the [README](../README.md#with-stape).
 
+## What is known about Playgama
+
+From public pages, read on 24 December 2026. None of it was asked of Playgama.
+
+| Question | Answer | Source |
+| --- | --- | --- |
+| Playgama's IAB number | none | [Prebid's page](https://docs.prebid.org/dev-docs/bidders/playgama.html): "Playgama has no IAB GVL ID yet." The IAB list, version 190, agrees |
+| Who shows ads on Starter | "Playgama DSP, Playgama's own advertising platform" | [Playgama's blog, 11 December 2026](https://playgama.com/blog/main/playgama-opens-its-ad-network-to-any-game-site-and-lets-owners-manage-it-from-their-ai-assistant/) |
+| Other companies on Starter | none named. Partners in Prebid and Google come with full partnership, but the data agreement allows "demand partners, bidders" at any time | the same page, and the [data agreement](https://playgama.com/publisher-dpa), annex 1 |
+| Purposes | for its `_pgid` cookie of 90 days in Prebid: 1, 2, 3, 4 and 7, so also a profile and personalised ads. For the SDK, not stated. Starter "serves non-personalized ads" | [Prebid's disclosure](https://github.com/prebid/Prebid.js/blob/master/metadata/disclosures/modules/playgamaBidAdapterDisclosure.json), [FAQ](https://wiki.playgama.com/playgama-ad) |
+| How long data is kept | "only for as long as necessary", no period | data agreement, annex 1 |
+| Test ads for the SDK | none documented | |
+| Test ads for Prebid | publisher `playgama-test`, units `banner-300x250` and `video-outstream`: "answered by Playgama's own house creative, never by demand partners; nothing is billed" | [Prebid.js](https://github.com/prebid/Prebid.js/blob/master/modules/playgamaBidAdapter.md) |
+| Age | interest-based ads to children are prohibited where the law restricts them; 15 working days' notice before a site becomes child-directed | [terms](https://playgama.com/publisher-terms), 5.6 and 10.2 |
+
+**So there is no vendor that can honestly be entered in Stape today.** Stape doesn't publish a TCF configuration without one. Don't pick a company to
+get past that: the window would name somebody who has nothing to do with the ads. Only Playgama can settle it: which IAB vendors take part on
+Starter, or, if none do, which signal its SDK then expects.
+
+[playgama-notice.js](playgama-notice.js) is a draft of the notice in English and French for several games of one publisher. Its unknown facts are empty, so
+the page doesn't start with it.
+
 ## Before a real ad: all of these, or none
 
 - [ ] The rule for who may see ads is approved, by age above all, and `eligible` follows it. For the test it lets only the owner through.
@@ -126,7 +150,8 @@ can't be contacted. Open the game with the browser's developer tools on the Netw
    __stapeCmp.on('change', (d) => console.log('stape', JSON.stringify(d), document.cookie));
    ```
 
-   **If `__tcfapi` doesn't exist, stop**: Stape's documentation never mentions it by name, and no ad is possible without it.
+   **If `__tcfapi` doesn't exist, stop**: no ad is possible without it. Stape's terms promise signals "as described in IAB Europe's
+   specifications", but no page names it.
 2. Accept Stape's window. The last `tcf` line has `cmpId: 506`, `gdprApplies: true`, `isServiceSpecific: true`, `eventStatus: "useractioncomplete"`
    and a `tcString` of at least two parts with a dot between them. The `stape` line has `source: "user"`, `decision: "granted"`, `tcf: true`,
    `model: "blocking-consent"` and no `tcfNarrowed`. `confirm` ends in `granted`. If not, keep these lines: they show why.
@@ -148,7 +173,8 @@ Do all of this for one game, and steps 1, 3 and 5 for the others: their hosts sh
 ## One real ad, by hand
 
 Playgama says that a staging site can show real ads, so this is a real request. Its policy says never to click your own ads, and to use "the
-test environment provided by Playgama" for tests. No public page says what that is or how to reach it.
+test environment provided by Playgama" for tests. For the SDK, no public page says what that is or how to reach
+it.
 
 1. One person, one browser, one request per game. No script, no automated browser, no reload.
 2. Connect `PlaygamaSource` on the staging host only. Say yes in the game and accept both windows.
