@@ -47,8 +47,11 @@ One host per game and stage, such as `breaks.my-game.example` for a game on `my-
 | Purposes and vendors offered | only those that the ads need | The player must accept everything that is offered. Each one that isn't needed costs yeses, and offers something untrue |
 | The banner's buttons | refuse and accept with the same size, colour and place | Stape's default makes "accept" stand out, and doesn't check this |
 | Floating settings icon | off | It would lie over the ad, which Playgama's terms forbid. The player changes their mind in the game. Stape's script therefore logs "no consent-withdrawal control found": that is expected |
-| Delete cookies on withdrawal | off | It may also delete local storage, where the package keeps its record |
-| Google partners, GPP, Google Consent Mode, dataLayer events, in-page blocking | off | Nothing here uses them |
+| Delete cookies on withdrawal | off | Not needed: the package clears the host itself. It also runs on every page load, and deletes cookies and stored data that the cookie inventory lists under a refused category. If it has to stay on, keep every `playgama-consent` name out of the inventory |
+| Regional consent cookies | "Clean up" | An answer given under another region's rules is then asked again |
+| Google Consent Mode | off. With TCF on, the dashboard may keep it on: then leave it | It only passes signals to Google tags, and there are none here. Step 4 below shows whether that is true |
+| Push dataLayer event | off, though it is on by default | It only feeds tags in the page's own list, and there are none here |
+| Google partners, GPP, Microsoft and Shopify signals, in-page blocking | off | Nothing here uses them |
 | Categories | none for Playgama, none that is always on besides "necessary" | A category that is always on is not a consent |
 | Enhanced ad blocker protection, Cookie Keeper, Same Origin, loading from Google as a fallback | off | See below |
 | Address of the loader | Stape's own domain, if the platform works from it | A blocker can recognise it, and its server can't set cookies for your domain. Its script still can, as any script on the page |
@@ -62,10 +65,11 @@ only through a subdomain of your own, which hides who it is, decide again.
 
 **Quota.** Each load of the platform is at least one request. The package loads it on the ad host only, after a yes about Playgama: once
 for the question and once for each break that asks for an ad. With 10,000 requests a month for all games together, that is at most
-about 300 a day, and probably fewer: the loader's own requests count too. **Above the limit, Stape switches the container off, and it stays off the next month too**, until someone pays. Leave
+about 300 a day, and probably fewer: the loader's own requests count too, so [measure it](#measure-the-quota) before you open the game to players. **Above the limit, Stape switches the container off, and it stays off the next month too**, until someone pays. Leave
 automatic upgrades off. ([Stape's answer on this](https://stape.io/helpdesk/knowledgebase/will-requests-be-renewed-in-the-next-billing-period-if-exceed-the-free-plan-limit).)
 
-**When Stape is off, or doesn't load,** the game goes on without ads. The first break waits in vain, for `patienceMs` or ten seconds, whichever is shorter, behind an empty frame. The
+**When Stape is off, or doesn't load,** the game goes on without ads. The first break waits in vain, for `patienceMs` or ten seconds, whichever is shorter, behind an empty frame. A `when` that resolves meanwhile
+starts `patienceMs` again, so it can be longer, up to those ten seconds. The
 next ten minutes of breaks don't wait at all, then one tries again. A player who says yes still gets the window about Playgama, then
 the same wait, and no ad. So watch the count, and don't open this
 to all players on the free plan.
@@ -124,7 +128,7 @@ From public pages, read on 24 December 2026. None of it was asked of Playgama.
 | Test ads for Prebid | publisher `playgama-test`, units `banner-300x250` and `video-outstream`: "answered by Playgama's own house creative, never by demand partners; nothing is billed" | [Prebid.js](https://github.com/prebid/Prebid.js/blob/master/modules/playgamaBidAdapter.md) |
 | Age | interest-based ads to children are prohibited where the law restricts them; 15 working days' notice before a site becomes child-directed | [terms](https://playgama.com/publisher-terms), 5.6 and 10.2 |
 
-**So there is no vendor that can honestly be entered in Stape today.** Stape doesn't publish a TCF configuration without one. Don't pick a company to
+**So there is no vendor that can honestly be entered in Stape today.** Stape's dashboard doesn't publish a TCF configuration without vendors and purposes. Don't pick a company to
 get past that: the window would name somebody who has nothing to do with the ads. Only Playgama can settle it: which IAB vendors take part on
 Starter, or, if none do, which signal its SDK then expects.
 
@@ -181,6 +185,19 @@ can't be contacted. Open the game with the browser's developer tools on the Netw
     tab where you entered `reset()` has a no in the game afterwards, and a new yes asks both questions again.
 
 Do all of this for one game, and steps 1, 3 and 5 for the others: their hosts share one configuration, which may not cover them all.
+
+### Measure the quota
+
+Only with the published configuration, and still with the source that does nothing. Nobody else may use the hosts meanwhile. The
+dashboard may count with a delay, so note the number only once it has stopped changing.
+
+1. Note the number, wait an hour without opening anything, and note it again. If it has moved, something else uses the container.
+2. Say yes everywhere, once. The difference is the price of a question, Stape's log of the answer included.
+3. Play to one break. The difference is the price of a break. It costs the same without an ad, and when the player leaves before it ends.
+4. Do steps 2 and 3 five times each, to see whether the price is always the same. A refusal in Stape's window has a price of its own; one in the first window should cost nothing.
+
+Then for a month: questions × their price + breaks × theirs, for all games together, has to stay well below 10,000. Keep a wide margin: the loader's
+address is public, so other people's requests count too.
 
 ## One real ad, by hand
 

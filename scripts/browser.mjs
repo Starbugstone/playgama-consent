@@ -736,6 +736,25 @@ try {
     await t.inside.getByText('Close').waitFor();
     assert.equal(source.length, 4);
   });
+  stape('Stape: a yes that ends during an ad is asked again, although the clock goes back', async ({ player, tab, source }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+    await t.press('#break');
+    await t.inside.getByText('Close').waitFor();
+    await t.page.frames().find((f) => f.url().startsWith(nearHost)).evaluate(() => { const { now } = Date; Date.now = () => now() + 3_601_000; });
+    await t.log('back in the game');
+    assert.deepEqual(await cookies(player), []);
+    await t.press('#break'); // in a new frame, with the right time
+    await t.log('no ad');
+    assert.deepEqual(source, ['prepare', 'request']);
+    await t.press('#yes');
+    await t.ours('Accept all');
+    await t.theirs('Allow all');
+    await t.log('consent: granted');
+  });
   stape('Stape: when it is down, one break waits and the next ones go straight on', async ({ player, tab, source }) => {
     const t = await tab();
     await t.press('#yes');

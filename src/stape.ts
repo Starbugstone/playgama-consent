@@ -63,6 +63,11 @@ export function stringIn(tc: TcData, vendors: readonly number[], now: number): '
  *  `stape_consent`. */
 const cookies = (): string => document.cookie.split(/; */).filter((c) => /^(stape_consent|euconsent-v2)=/.test(c)).sort().join('; ');
 
+/** An answer seen to have ended goes, so that a clock set back doesn't bring it back on a later visit: Stape then asks again. */
+function drop(): void {
+  for (const name of ['stape_consent', 'euconsent-v2']) document.cookie = `${name}=; Max-Age=0; Path=/`;
+}
+
 /** When Stape's answer ends, if those cookies hold this very string and this very decision; otherwise 0. `stape_consent` is documented
  *  as the decision in URL-encoded JSON, with its end in seconds. */
 function keptUntil(held: string, string: unknown, { timestamp }: StapeDecision, now: number): number {
@@ -205,7 +210,10 @@ export class StapePlatform implements ConsentPlatform {
     if (string === 'none' || answer === 'none') return this.become('none');
     const held = cookies();
     const until = keptUntil(held, tc.tcString, decision, now);
-    if (until <= now) return this.become('pending');
+    if (until <= now) {
+      if (until) drop();
+      return this.become('pending');
+    }
     this.yes = { string: tc.tcString, cookies: held, until: Math.min(until, readTcString(tc.tcString)!.updated + STRING_LASTS_MS, Number(decision.timestamp) + STRING_LASTS_MS) };
     this.become('granted');
   }
@@ -213,8 +221,12 @@ export class StapePlatform implements ConsentPlatform {
   /** Once it has been seen not to, it never does again. */
   private holds(): boolean {
     const { yes } = this;
-    if (!yes) return false;
-    if (this.now() >= yes.until || cookies() !== yes.cookies) yes.until = 0;
+    if (!yes?.until) return false;
+    if (cookies() !== yes.cookies) yes.until = 0;
+    else if (this.now() >= yes.until) {
+      yes.until = 0;
+      drop();
+    }
     return yes.until > 0;
   }
 
