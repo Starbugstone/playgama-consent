@@ -1,0 +1,25 @@
+// What the game page and the ad host say to each other.
+
+/** `pending`: not known yet. `asking`: the platform's window is up. `none`: no valid answer, so no. */
+export type Consent = 'pending' | 'asking' | 'granted' | 'refused' | 'none';
+
+/** `yes` names the player's yes in the game. The host holds nothing over from one yes to the next. */
+export type ToHost =
+  | { readonly type: 'confirm' | 'prepare'; readonly yes: string }
+  | { readonly type: 'request' | 'show' | 'forget' };
+
+export type FromHost =
+  | { readonly type: 'consent'; readonly state: Consent }
+  | { readonly type: 'hello' | 'ready' | 'rendered' | 'closed' | 'none' | 'forgotten' };
+
+/** Marks this package's messages, and the version both halves must share. */
+const CHANNEL = 'playgama-consent/1';
+
+/** Each frame serves one job. Its id travels in the frame's address and in every message. */
+export const wrap = (id: string, message: ToHost | FromHost): object => ({ ...message, channel: CHANNEL, id });
+
+export function unwrap<T extends ToHost | FromHost>(data: unknown, id: string): T | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const message = data as Record<string, unknown>;
+  return message.channel === CHANNEL && message.id === id && typeof message.type === 'string' ? (data as T) : null;
+}

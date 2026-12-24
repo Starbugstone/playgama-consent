@@ -1,0 +1,245 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BreakFrame, type Interstitial } from '../src/frame';
+import { HOST, gamePage, settle } from './world';
+
+let page: ReturnType<typeof gamePage>;
+let yes: string | null;
+let breaks: BreakFrame;
+const PATIENCE = 4000;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  page = gamePage();
+  yes = 'a';
+  breaks = new BreakFrame({ url: `${HOST}/`, yes: () => yes, mount: page.mount, patienceMs: PATIENCE });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const said = (i = 0): string[] => page.frames[i]!.said.map((m) => m.type);
+
+function request(when?: Promise<unknown>) {
+  const abort = new AbortController();
+  const result: { ad?: Interstitial | null } = {};
+  void breaks.request({ signal: abort.signal, ...(when && { when }) }).then((ad) => { result.ad = ad; });
+  return { abort, result, frame: page.frames.at(-1)! };
+}
+
+async function readyAd() {
+  const r = request();
+  r.frame.hear({ type: 'hello' });
+  await settle();
+  r.frame.hear({ type: 'consent', state: 'granted' });
+  r.frame.hear({ type: 'ready' });
+  await settle();
+  const shown = vi.fn();
+  return { ...r, shown, show: () => void r.result.ad!.show().then(shown) };
+}
+
+describe('the frame', () => {
+  it('refuses to share the game\'s origin', () => {
+    expect(() => new BreakFrame({ url: '/breaks', yes: () => 'a', mount: page.mount, patienceMs: 1 })).toThrow('origin');
+  });
+
+  it('is never created without a yes', async () => {
+    yes = null;
+    expect(await breaks.confirm()).toBe('none');
+    expect(await breaks.request({ signal: new AbortController().signal })).toBeNull();
+    yes = 'a';
+    expect(await breaks.request({ signal: AbortSignal.abort() })).toBeNull();
+    expect(page.frames).toHaveLength(0);
+  });
+
+  it('gives an ad, shows it, and is gone afterwards', async () => {
+    const r = await readyAd();
+    expect(r.frame.said).toEqual([
+      expect.objectContaining({ type: 'prepare', yes: 'a' }), expect.objectContaining({ type: 'request' }),
+    ]);
+    r.show();
+    r.frame.hear({ type: 'rendered' });
+    await vi.advanceTimersByTimeAsync(PATIENCE * 10); // an ad may last
+    expect(r.shown).not.toHaveBeenCalled();
+    r.frame.hear({ type: 'closed' });
+    await settle();
+    expect(r.shown).toHaveBeenCalledOnce();
+    expect(r.frame.removed).toBe(true);
+    expect(page.listening()).toBe(0);
+  });
+
+  it('gets ready first and asks for the ad at the moment the game gives', async () => {
+    let now: () => void = () => {};
+    const r = request(new Promise<void>((resolve) => { now = resolve; }));
+    r.frame.hear({ type: 'hello' });
+    await vi.advanceTimersByTimeAsync(PATIENCE * 2);
+    expect(said()).toEqual(['prepare']);
+    now();
+    await settle();
+    expect(said()).toEqual(['prepare', 'request']);
+  });
+
+  it('listens only to its own frame, origin and job', async () => {
+    const r = await readyAd();
+    r.show();
+    for (const wrong of [{ origin: 'https://evil.example' }, { source: {} }, { id: 'other' }]) r.frame.hear({ type: 'closed' }, wrong);
+    await settle();
+    expect(r.shown).not.toHaveBeenCalled();
+  });
+
+  it('says nothing to a frame that has not said hello, or says it twice', async () => {
+    const r = request();
+    r.frame.hear({ type: 'ready' });
+    await settle();
+    expect(r.result.ad).toBeUndefined();
+    r.frame.hear({ type: 'hello' });
+    r.frame.hear({ type: 'hello' });
+    await settle();
+    expect(said()).toEqual(['prepare', 'request']);
+  });
+
+  it.each(['before hello', 'before the ad', 'on screen'])('aborting %s ends it at once, and late words change nothing', async (moment) => {
+    const r = moment === 'on screen' ? await readyAd() : request();
+    const shown = vi.fn();
+    if (moment === 'before the ad') r.frame.hear({ type: 'hello' });
+    if (moment === 'on screen') void r.result.ad!.show().then(shown);
+    r.abort.abort();
+    await settle();
+    expect(r.frame.removed).toBe(true);
+    if (moment === 'on screen') expect(shown).toHaveBeenCalledOnce();
+    else expect(r.result.ad).toBeNull();
+    const before = said().length;
+    r.frame.hear({ type: 'ready' });
+    await settle();
+    expect(said()).toHaveLength(before);
+    expect(page.listening()).toBe(0);
+  });
+
+  it('an ad aborted before it is shown never shows', async () => {
+    const r = await readyAd();
+    r.abort.abort();
+    r.show();
+    await settle();
+    expect(r.shown).toHaveBeenCalledOnce();
+    expect(said()).not.toContain('show');
+  });
+
+  it.each([null, 'b'])('a yes that changes to %s in another tab stops every later step', async (now) => {
+    const early = request();
+    yes = now;
+    early.frame.hear({ type: 'hello' });
+    await settle();
+    expect(early.result.ad).toBeNull();
+    expect(said()).toEqual([]);
+
+    yes = 'a';
+    const late = await readyAd();
+    yes = now;
+    late.show();
+    await settle();
+    expect(late.shown).toHaveBeenCalledOnce();
+    expect(said(1)).not.toContain('show');
+  });
+
+  it('no fill is no ad', async () => {
+    const r = request();
+    r.frame.hear({ type: 'hello' });
+    r.frame.hear({ type: 'none' });
+    await settle();
+    expect(r.result.ad).toBeNull();
+    expect(r.frame.removed).toBe(true);
+  });
+
+  it('a silent host, and a shown ad that never draws, are given up', async () => {
+    const silent = request();
+    await vi.advanceTimersByTimeAsync(PATIENCE);
+    expect(silent.result.ad).toBeNull();
+
+    const r = await readyAd();
+    r.show();
+    await vi.advanceTimersByTimeAsync(PATIENCE);
+    expect(r.shown).toHaveBeenCalledOnce();
+  });
+
+  it('a new job ends the one before', async () => {
+    const r = request();
+    void breaks.confirm();
+    await settle();
+    expect(r.result.ad).toBeNull();
+    expect(page.frames.map((f) => f.removed)).toEqual([true, false]);
+  });
+});
+
+describe('asking for consent', () => {
+  async function confirm() {
+    const result: { consent?: string } = {};
+    const abort = new AbortController();
+    void breaks.confirm(abort.signal).then((c) => { result.consent = c; });
+    const frame = page.frames.at(-1)!;
+    frame.hear({ type: 'hello' });
+    await settle();
+    return { result, abort, frame };
+  }
+
+  it.each(['granted', 'refused', 'none'] as const)('settles with %s', async (state) => {
+    const c = await confirm();
+    expect(c.frame.said).toEqual([expect.objectContaining({ type: 'confirm', yes: 'a' })]);
+    c.frame.hear({ type: 'consent', state: 'asking' });
+    await vi.advanceTimersByTimeAsync(PATIENCE * 100); // the player reads
+    c.frame.hear({ type: 'consent', state: 'pending' });
+    expect(c.result.consent).toBeUndefined();
+    c.frame.hear({ type: 'consent', state });
+    await settle();
+    expect(c.result.consent).toBe(state);
+    expect(breaks.consent).toBe(state);
+    expect(c.frame.removed).toBe(true);
+  });
+
+  it('gives up on a platform that shows nothing, also after its window', async () => {
+    const quiet = await confirm();
+    await vi.advanceTimersByTimeAsync(PATIENCE);
+    expect(quiet.result.consent).toBe('none');
+    const after = await confirm();
+    after.frame.hear({ type: 'consent', state: 'asking' });
+    after.frame.hear({ type: 'consent', state: 'pending' });
+    await vi.advanceTimersByTimeAsync(PATIENCE);
+    expect(after.result.consent).toBe('none');
+  });
+
+  it('does not count for a yes withdrawn meanwhile, nor when the game stops waiting', async () => {
+    const c = await confirm();
+    yes = null;
+    c.frame.hear({ type: 'consent', state: 'granted' });
+    await settle();
+    expect(c.result.consent).toBe('none');
+    yes = 'a';
+    const d = await confirm();
+    d.frame.hear({ type: 'consent', state: 'asking' });
+    d.abort.abort();
+    await settle();
+    expect(d.result.consent).toBe('none');
+  });
+
+  it('a request tells the game when the platform needs to ask', async () => {
+    const r = request();
+    r.frame.hear({ type: 'hello' });
+    r.frame.hear({ type: 'consent', state: 'asking' });
+    r.frame.hear({ type: 'none' });
+    await settle();
+    expect(r.result.ad).toBeNull();
+    expect(breaks.consent).toBe('asking');
+  });
+});
+
+describe('forgetting', () => {
+  it('says whether the host has done it', async () => {
+    const done = breaks.forget();
+    page.frames[0]!.hear({ type: 'hello' });
+    page.frames[0]!.hear({ type: 'forgotten' });
+    expect(await done).toBe(true);
+    expect(said()).toEqual(['forget']);
+    const silent = breaks.forget();
+    await vi.advanceTimersByTimeAsync(PATIENCE);
+    expect(await silent).toBe(false);
+  });
+});

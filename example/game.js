@@ -1,0 +1,43 @@
+import { BreakFrame, StoredPreference } from '/dist/index.js';
+
+const DAY = 24 * 60 * 60 * 1000;
+const log = (text) => { document.querySelector('#log').textContent = text; };
+const on = (id, work) => document.querySelector(id).addEventListener('click', () => { log(''); void work(); });
+
+const preference = new StoredPreference({
+  storage: localStorage, key: 'example-choice', notice: 1, lastsMs: { granted: 180 * DAY, denied: 180 * DAY },
+});
+const breaks = new BreakFrame({
+  url: new URLSearchParams(location.search).get('host'), // a constant in a real game
+  yes: preference.yes,
+  patienceMs: 4000,
+  mount: (frame, purpose) => {
+    frame.className = `outside ${purpose}`;
+    frame.title = purpose === 'consent' ? 'Consent' : 'Advertisement';
+    document.body.append(frame);
+  },
+});
+
+async function no() {
+  preference.choose('denied');
+  if (preference.leftovers && await breaks.forget()) preference.cleared();
+  log('no ads');
+}
+
+on('#yes', async () => {
+  preference.choose('granted');
+  const consent = await breaks.confirm();
+  if (consent === 'refused') await no();
+  else log(`consent: ${consent}`);
+});
+on('#no', no);
+on('#break', async () => {
+  const over = new AbortController(); // abort it when the player moves on
+  const ad = await breaks.request({ signal: over.signal });
+  if (!ad) return log(`no ad (${breaks.consent})`);
+  await ad.show();
+  log('back in the game');
+});
+
+// for scripts/browser.mjs
+Object.assign(window, { breaks, preference });

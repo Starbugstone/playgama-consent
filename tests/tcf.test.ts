@@ -1,0 +1,150 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readTcString } from '../src/tc-string';
+import { STRING_LASTS_MS, TcfPlatform, answerIn, type TcData, type TcfApi } from '../src/tcf';
+import { settle } from './world';
+
+/** The example in the IAB's own description of the format. */
+const IAB_EXAMPLE = 'CQSbk4AQSbk4ANwAAAENAwCgAAAAAAAAAAYgACPAAAAA.IDKQA4AAgAKAGQAygAAA.YAAAAAAAAAAA';
+const NOW = Date.UTC(2026, 11, 24);
+const DAY = 24 * 60 * 60 * 1000;
+
+/** A core string for these tests only, with nothing in it but the fields read here. */
+function core({ version = 2, updated = NOW, specific = true, purposes = [1, 2, 7] } = {}): string {
+  const bits = Array<number>(216).fill(0);
+  const put = (from: number, length: number, n: number): void => {
+    for (let i = 0; i < length; i++) bits[from + i] = Math.floor(n / 2 ** (length - 1 - i)) % 2;
+  };
+  put(0, 6, version);
+  put(42, 36, updated / 100);
+  put(138, 1, Number(specific));
+  for (const p of purposes) put(151 + p, 1, 1);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  return Array.from({ length: 36 }, (_, i) => alphabet[parseInt(bits.slice(i * 6, i * 6 + 6).join(''), 2)]).join('');
+}
+
+const said = (more: TcData = {}, string: Parameters<typeof core>[0] = {}): TcData => ({
+  tcString: core(string), gdprApplies: true, isServiceSpecific: true, cmpStatus: 'loaded', eventStatus: 'tcloaded',
+  purpose: { consents: Object.fromEntries((string.purposes ?? [1, 2, 7]).map((p) => [p, true])) }, ...more,
+});
+
+describe('the TC string', () => {
+  it("reads the IAB's own example", () => {
+    const string = readTcString(IAB_EXAMPLE)!;
+    expect(new Date(string.updated).getUTCFullYear()).toBeGreaterThanOrEqual(2025);
+    expect(string.purposes).toBeInstanceOf(Set);
+  });
+
+  it('reads the fields it needs', () => {
+    expect(readTcString(core({ purposes: [1, 24] }))).toEqual({ updated: NOW, serviceSpecific: true, purposes: new Set([1, 24]) });
+  });
+
+  it.each([undefined, null, 7, {}, '', 'preview', core().slice(0, 20), `${core()} `, `${core()}.`, core({ version: 1 }), core({ version: 3 })])('nothing else is one: %s', (value) => {
+    expect(readTcString(value)).toBeNull();
+  });
+});
+
+describe('what the platform says', () => {
+  it('counts when every part agrees', () => {
+    expect(answerIn(said(), NOW)).toBe('granted');
+  });
+
+  it.each([1, 2, 7])('without purpose %i it is a refusal, whichever part says so', (missing) => {
+    const purposes = [1, 2, 7].filter((p) => p !== missing);
+    expect(answerIn(said({}, { purposes }), NOW)).toBe('refused');
+    expect(answerIn(said({ purpose: { consents: { 1: true, 2: true, 7: true } } }, { purposes }), NOW)).toBe('refused');
+    expect(answerIn(said({ purpose: { consents: Object.fromEntries(purposes.map((p) => [p, true])) } }), NOW)).toBe('refused');
+  });
+
+  it.each<[string, TcData]>([
+    ['no string', said({ tcString: undefined })],
+    ['a made-up string', said({ tcString: 'yes' })],
+    ['GDPR said not to apply', said({ gdprApplies: false })],
+    ['GDPR not known yet', said({ gdprApplies: undefined })],
+    ['consent given for other sites', said({ isServiceSpecific: false })],
+    ['a string for other sites', said({}, { specific: false })],
+    ['a broken platform', said({ cmpStatus: 'error' })],
+    ['a string too old', said({}, { updated: NOW - STRING_LASTS_MS - DAY })],
+    ['a string from the future', said({}, { updated: NOW + 2 * DAY })],
+  ])('is no answer with %s', (_, data) => {
+    expect(answerIn(data, NOW)).toBe('none');
+  });
+
+  it('truthy is not true', () => {
+    expect(answerIn(said({ purpose: { consents: { 1: 1, 2: 'yes', 7: true } } }), NOW)).toBe('refused');
+  });
+});
+
+describe('the platform', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function start(playgama: (api: TcfApi) => Promise<boolean | null> = async () => true, api?: unknown) {
+    const page: { __tcfapi?: unknown } = {};
+    vi.stubGlobal('window', page);
+    let hear: (data: TcData | null, success: boolean) => void = () => {};
+    const states: string[] = [];
+    const platform = new TcfPlatform({
+      snippet: () => { page.__tcfapi = api ?? ((command: string, _: number, fn: typeof hear) => { if (command === 'addEventListener') hear = fn; }); },
+      playgama, now: () => NOW,
+    });
+    platform.onChange = () => states.push(platform.state);
+    platform.start();
+    return { platform, states, hear: (data: TcData | null, success = true) => hear(data, success) };
+  }
+
+  it('grants only once Playgama itself has a yes', async () => {
+    const p = start();
+    p.hear(said());
+    expect(p.platform.state).toBe('pending');
+    await settle();
+    expect(p.platform.state).toBe('granted');
+  });
+
+  it.each<[string, () => Promise<boolean | null>, string]>([
+    ['no', async () => false, 'refused'],
+    ['unknown', async () => null, 'none'],
+    ['truthy', async () => 'yes' as unknown as boolean, 'none'],
+    ['broken', async () => { throw new Error(); }, 'none'],
+    ['silent', () => new Promise(() => {}), 'pending'],
+  ])('the answer for Playgama is %s', async (_, playgama, state) => {
+    const p = start(playgama);
+    p.hear(said());
+    await settle();
+    expect(p.platform.state).toBe(state);
+  });
+
+  it('a slow yes for Playgama never outlives a newer refusal', async () => {
+    let answer: (yes: boolean) => void = () => {};
+    const p = start(() => new Promise((r) => { answer = r; }));
+    p.hear(said());
+    p.hear(said({ eventStatus: 'useractioncomplete' }, { purposes: [1] }));
+    answer(true);
+    await settle();
+    expect(p.platform.state).toBe('refused');
+  });
+
+  it('waits while it loads, asks, then answers', async () => {
+    const p = start();
+    p.hear({ cmpStatus: 'stub' });
+    p.hear(said({ eventStatus: 'cmpuishown' }));
+    p.hear(said({ eventStatus: 'useractioncomplete' }));
+    await settle();
+    expect(p.states).toEqual(['pending', 'asking', 'pending', 'granted']);
+  });
+
+  it('a yes ends when the platform reports a problem', async () => {
+    for (const [data, success] of [[null, true], [said(), false], [said({ eventStatus: undefined }), true], [said({ cmpStatus: 'error' }), true]] as const) {
+      const p = start();
+      p.hear(said());
+      await settle();
+      expect(p.platform.state).toBe('granted');
+      p.hear(data, success);
+      await settle();
+      expect(p.platform.state).toBe('none');
+    }
+  });
+
+  it('a missing or broken platform is no answer', () => {
+    expect(start(undefined, 'no function').platform.state).toBe('none');
+    expect(start(undefined, () => { throw new Error(); }).platform.state).toBe('none');
+  });
+});
