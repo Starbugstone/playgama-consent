@@ -77,7 +77,7 @@ Good to know:
 - `patienceMs` is the longest silence: a frame that does not load, an `eligible` rule or a platform that says nothing, an ad that
   is asked for and does not come, or one that is shown and never draws. Once consent is confirmed, `when` may take as long as
   it likes.
-- After such a silence, `request` returns `null` at once for ten minutes, or until a `confirm` succeeds. A service that is down holds up
+- After such a silence, or when a platform was waited for and gave up by itself, `request` returns `null` at once for ten minutes, or until a `confirm` succeeds. A service that is down holds up
   one break, not all of them.
 - A no in another tab ends the job here at once, an ad on screen included, as long as the choice is in `localStorage`.
 - While a consent window or an ad is up, make the page behind it `inert` and give the frame the focus, so that a keyboard

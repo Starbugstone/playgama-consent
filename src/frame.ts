@@ -76,13 +76,11 @@ export class BreakFrame implements Breaks {
           this.consent = 'none';
           line.close();
         } else if (message.type === 'consent') {
+          if (message.state === 'none' && this.consent === 'pending') this.quiet();
           this.consent = message.state;
           if (message.state === 'asking') line.stopWaiting();
           else if (message.state === 'pending') line.wait();
-          else {
-            if (message.state === 'none') this.quiet();
-            line.close();
-          }
+          else line.close();
         }
       }, () => {
         if (this.consent === 'granted') this.quietUntil = 0;
@@ -98,6 +96,7 @@ export class BreakFrame implements Breaks {
       const yes = this.options.yes();
       if (yes === null || signal.aborted || Date.now() < this.quietUntil) return resolve(null);
       let asked = false;
+      let pending = false;
       let gone: () => void = () => {};
       let shown: Promise<void> | null = null;
       const show = (): Promise<void> => (shown ??= new Promise((done) => {
@@ -118,7 +117,8 @@ export class BreakFrame implements Breaks {
           });
         } else if (message.type === 'consent') {
           this.consent = message.state;
-          if (message.state === 'none') this.quiet(); // the platform has given up, perhaps after its own wait
+          if (message.state === 'none' && pending) this.quiet(); // the platform was waited for, and gave up before we did
+          pending = message.state === 'pending';
           if (message.state === 'granted') {
             if (!asked) line.stopWaiting(); // ready: the game's own moment may take as long as it likes
             line.say({ type: 'load', grant: message.grant }); // says nothing if the yes has ended meanwhile
