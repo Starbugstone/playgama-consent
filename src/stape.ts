@@ -2,6 +2,7 @@
 // platform can name because it is not on the vendor list. Playgama is asked about first, in a window of our own: a no there
 // never loads anything from Stape. Neither answer is ever passed off as the other, and nothing here writes a signal.
 // Stape's side: https://stape.io/helpdesk/documentation/stape-cmp-javascript-api
+import { GRANTED_KEY } from './keys';
 import type { ConsentPlatform } from './platform';
 import type { Consent } from './protocol';
 import { readTcString } from './tc-string';
@@ -63,9 +64,10 @@ export function stringIn(tc: TcData, vendors: readonly number[], now: number): '
  *  `stape_consent`. */
 const cookies = (): string => document.cookie.split(/; */).filter((c) => /^(stape_consent|euconsent-v2)=/.test(c)).sort().join('; ');
 
-/** The last answer that this host has seen end. A clock set back doesn't bring it back, on later visits neither. It is noted, and the
- *  cookies are left alone: another tab may be writing a newer answer there at this very moment. */
-export const STAPE_ENDED_KEY = 'playgama-consent-stape-ended';
+/** With the time of the decision behind it: an answer that this host has seen end. A clock set back doesn't bring it back, on later
+ *  visits neither. Each has a note of its own, as another tab may be noting a newer one, and the cookies are left alone, as another
+ *  tab may be writing a newer answer there. A new yes clears the notes with the rest of the host. */
+export const STAPE_ENDED_KEY = 'playgama-consent-stape-ended-';
 
 /** A yes as those cookies keep it: which one it is, and when it ends. */
 interface Kept {
@@ -89,13 +91,23 @@ function keptIn(held: string): Kept | null {
   }
 }
 
-function ended({ string, timestamp, until }: Kept, now: number): boolean {
-  const name = `${timestamp} ${string}`;
+function ended({ timestamp, until }: Kept, now: number): boolean {
+  const note = `${STAPE_ENDED_KEY}${timestamp}`;
   try {
-    if (now >= until) window.localStorage.setItem(STAPE_ENDED_KEY, name);
-    return now >= until || window.localStorage.getItem(STAPE_ENDED_KEY) === name;
+    if (now < until) return window.localStorage.getItem(note) !== null;
+    window.localStorage.setItem(note, '1');
   } catch {
-    return true;
+    withoutNote();
+  }
+  return true;
+}
+
+/** The storage is full: then the grant goes, so that nothing counts before the host is cleared and the player asked again. */
+function withoutNote(): void {
+  try {
+    window.localStorage.removeItem(GRANTED_KEY);
+  } catch {
+    /* blocked: then no grant counts */
   }
 }
 

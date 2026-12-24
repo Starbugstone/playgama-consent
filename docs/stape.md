@@ -193,8 +193,8 @@ dashboard may count with a delay, so note the number only once it has stopped ch
 
 1. Note the number, wait an hour without opening anything, and note it again. If it has moved, something else uses the container.
 2. Say yes everywhere, once. The difference is the price of a question, Stape's log of the answer included.
-3. Play to one break. The difference is the price of a break. It costs the same without an ad, and also when the player leaves once
-   Stape's scripts have been asked for.
+3. Play to one break. The difference is the price of a break. It costs the same without an ad. A break that the
+   player leaves early can cost something too, as soon as Stape has begun to load: measure one of those as well.
 4. Do steps 2 and 3 five times each, to see whether the price is always the same. A refusal in Stape's window has a price of its own; one in the first window should cost nothing.
 
 Then for a month: questions × their price + breaks × theirs, for all games together, has to stay well below 10,000. Keep a wide margin: the loader's

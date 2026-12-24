@@ -1,6 +1,6 @@
 // Stape's side is played by objects shaped like the ones in its documentation. No real answer of a real player is in here.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { serveFrame, type AdSource } from '../src/host';
+import { GRANTED_KEY, serveFrame, type AdSource } from '../src/host';
 import type { ConsentPlatform } from '../src/platform';
 import type { Consent } from '../src/protocol';
 import { STAPE_COOKIES, STAPE_ENDED_KEY, STAPE_PATIENCE_MS, StapePlatform, decisionIn, stringIn, type StapeDecision, type StapePlatformOptions } from '../src/stape';
@@ -338,10 +338,32 @@ describe('the two windows', () => {
     expect(visit(jar, page, answer).platform.state).toBe('pending');
   });
 
+  it('a late note about an older answer does not replace the one about a newer answer', () => {
+    const [jar, page] = [{ text: '' }, { localStorage: memory() }];
+    const older = visit(jar, page, ENDS[2]!).platform;
+    const answer: (typeof ENDS)[number] = ['', NOW, NOW + 1, NOW / 1000 + 5];
+    vi.setSystemTime(NOW + 1);
+    const newer = visit(jar, page, answer).platform;
+    vi.setSystemTime(NOW + 5000);
+    expect([newer.state, older.state]).toEqual(['none', 'none']);
+    vi.setSystemTime(NOW + 1000);
+    expect(visit(jar, page, answer).platform.state).toBe('pending');
+  });
+
+  it('when the storage is too full for a note, the grant goes', () => {
+    const [jar, page] = [{ text: '' }, { localStorage: memory() }];
+    page.localStorage.setItem(GRANTED_KEY, 'a');
+    const s = visit(jar, page, ENDS[2]!);
+    page.localStorage.setItem = () => { throw new Error('full'); };
+    expect([s.platform.state, page.localStorage.getItem(GRANTED_KEY)]).toEqual(['granted', 'a']);
+    vi.setSystemTime(NOW + 5000);
+    expect([s.platform.state, page.localStorage.getItem(GRANTED_KEY)]).toEqual(['none', null]);
+  });
+
   it('a yes that another tab has seen end is over here too', () => {
     const [jar, page] = [{ text: '' }, { localStorage: memory() }];
     const s = visit(jar, page, ENDS[2]!);
-    page.localStorage.setItem(STAPE_ENDED_KEY, `${NOW} ${tc().tcString}`);
+    page.localStorage.setItem(`${STAPE_ENDED_KEY}${NOW}`, '1');
     expect(s.platform.state).toBe('none');
   });
 

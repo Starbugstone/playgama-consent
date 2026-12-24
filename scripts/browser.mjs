@@ -736,7 +736,7 @@ try {
     await t.inside.getByText('Close').waitFor();
     assert.equal(source.length, 4);
   });
-  stape('Stape: a yes that ends during an ad stays ended when the clock goes back, and a new one counts', async ({ player, tab, source }) => {
+  for (const full of [false, true]) stape(`Stape: a yes that ends during an ad stays ended when the clock goes back${full ? ', with a full storage too' : ''}, and a new one counts`, async ({ player, tab, source }) => {
     const t = await tab();
     await t.press('#yes');
     await t.ours('Accept all');
@@ -744,7 +744,15 @@ try {
     await t.log('consent: granted');
     await t.press('#break');
     await t.inside.getByText('Close').waitFor();
-    await t.page.frames().find((f) => f.url().startsWith(nearHost)).evaluate(() => { const { now } = Date; Date.now = () => now() + 3_601_000; });
+    await t.page.frames().find((f) => f.url().startsWith(nearHost)).evaluate((fill) => {
+      for (let size = fill ? 2 ** 22 : 0; size; size >>= 1) {
+        try {
+          for (let i = 0; ; i++) localStorage.setItem(`filler ${size} ${i}`, 'x'.repeat(size));
+        } catch { /* a smaller piece may still fit */ }
+      }
+      const { now } = Date;
+      Date.now = () => now() + 3_601_000;
+    }, full);
     await t.log('back in the game');
     assert.equal((await cookies(player)).length, 2);
     await t.press('#break'); // in a new frame, with the right time

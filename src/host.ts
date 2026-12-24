@@ -3,10 +3,12 @@
 // that is not a clear yes.
 import type { AdSource } from './playgama';
 import type { ConsentPlatform } from './platform';
+import { GRANTED_KEY, REFUSED_KEY } from './keys';
 import { unwrap, wrap, type FromHost, type ToHost } from './protocol';
 
 export { PlaygamaSource, type AdEvents, type AdSource, type PlaygamaOptions } from './playgama';
 export type { ConsentPlatform, Signal } from './platform';
+export { GRANTED_KEY, REFUSED_KEY } from './keys';
 export type { Consent } from './protocol';
 export { STAPE_PATIENCE_MS, StapePlatform, type StapePlatformOptions } from './stape';
 export { PURPOSES, STRING_LASTS_MS, TcfPlatform, type TcData, type TcfApi, type TcfPlatformOptions } from './tcf';
@@ -26,13 +28,6 @@ export interface HostOptions {
   readonly source: AdSource;
 }
 
-/**
- * Each names the player's yes for which the platform asked on this host, in its own window, and was told yes, or no. No
- * other grant counts: whatever a platform still remembers from before a no, and wherever it remembers it, is not an answer
- * to a new yes. A refusal is kept only so that the same question is not asked twice.
- */
-export const GRANTED_KEY = 'playgama-consent-granted';
-export const REFUSED_KEY = 'playgama-consent-refused';
 /** Set for a moment to end the jobs of every tab. */
 export const ENDED_KEY = 'playgama-consent-ended';
 /** How often a job looks whether it still may go on: an answer can reach its end while an ad is up. */
