@@ -4,16 +4,21 @@ Consent and isolation for one kind of ad in a browser game: a full-screen [Playg
 requested by hand. Plain TypeScript, no framework and no dependencies.
 
 - **No contact before a yes.** The game asks first. Until the player says yes, not even your own ad host is contacted.
-- **The game's question is not consent.** Consent comes from a platform registered with IAB Europe, through the standard
-  `__tcfapi`. This package reads that signal and never makes one.
+- **The game's question is not consent.** Consent comes from a window on the ad host: that of a platform registered with IAB
+  Europe, read through the standard `__tcfapi`, or [this package's own](#our-own-consent-window). The two are never passed off
+  as each other, and an ad source runs only with the kind that it documents. Playgama's SDK documents the first one only.
 - **Outside code never runs in the game's page.** The consent platform, Playgama's SDK and the ad run in a frame on a host
   of their own. They can't read a save, and removing the frame ends an ad at once.
+- **Only for players you may show ads to.** Your own rule runs first, on every visit. "I don't know" is a no.
 - **Anything unclear is a no.** An unknown, malformed, expired or withdrawn answer gives no ad.
 
 This is not a certified consent platform and does not make a game compliant by itself. Where, when and how often an ad may
 appear, the wording and the buttons stay in your game.
 
 ## Install
+
+This page describes 0.2.0, which is not released yet. The games use 0.1.0, which has no own window and no rule for who may
+see ads.
 
 Each release has a packed file. Your lock file pins its hash, and no Git, token or registry account is needed.
 
@@ -25,9 +30,10 @@ npm install --save-exact https://github.com/Starbugstone/playgama-consent/releas
 | --- | --- | --- |
 | `playgama-consent` | the game | `StoredPreference`, `BreakFrame` |
 | `playgama-consent/host` | the ad host only | `serveFrame`, `TcfPlatform`, `PlaygamaSource` |
+| `playgama-consent/choice` | the ad host only | `ChoicePlatform`, `noticeDigest`, `gapsIn` |
 | `playgama-consent/pretend` | previews and tests | `PretendBreaks`, `ScriptedBreaks` |
 
-The first import holds no Playgama address and leads to none. CI checks that.
+The first and the third hold no Playgama address and no IAB interface, and lead to none. CI checks that.
 
 ## In the game
 
@@ -82,6 +88,7 @@ import { PlaygamaSource, TcfPlatform, serveFrame } from 'playgama-consent/host';
 
 serveFrame({
   gameOrigin: 'https://my-game.example',
+  eligible: () => { /* may this player be offered ads? true, false, or null when unknown */ },
   source: new PlaygamaSource({ clid: '<your public client ID>', gameId: 'my-game' }),
   platform: new TcfPlatform({
     snippet: () => { /* the consent platform's own snippet, unchanged */ },
@@ -90,6 +97,10 @@ serveFrame({
 });
 ```
 
+- **`eligible` is required and has no default.** It is where your approved policy on age goes. Anything but `true` means that
+  nobody is asked, nothing is loaded and there is no ad; `false` also clears what the host holds. It has to answer within
+  `patienceMs`. This package doesn't decide who your game is for, and doesn't check anyone's age: a player's own word about
+  it proves nothing.
 - **`playgama` is required.** Playgama is not on the IAB vendor list (version 190, 2026-12-17), so a consent string can't
   name it. The answer takes your platform's own call for vendors that you add.
 - **The platform must keep its answer on this host only**, not in a cookie of the parent domain. An answer that survives
@@ -104,8 +115,44 @@ serveFrame({
 The host stays part of its parent domain, so an ad could still set cookies for that whole domain. Only a separate domain
 name avoids that.
 
+## Our own consent window
+
+`ChoicePlatform` asks the player itself: free, hosted by you, and with nobody else involved. It is not certified, offers no
+`__tcfapi` and makes no consent string.
+
+**It can't drive Playgama's SDK.** That SDK documents that it reads IAB TCF, and no other way to tell it an answer. `serveFrame`
+therefore throws if you combine the two. A source of your own says which kinds it can work with in `accepts`: list `'own'`
+only when the service documents how it respects such an answer.
+
+```ts
+import { ChoicePlatform } from 'playgama-consent/choice';
+
+const platform = new ChoicePlatform({ notice, language: 'en', lastsMs: { granted: 180 * DAY, refused: 180 * DAY } });
+```
+
+`notice` is your text: who you are, every company that reads or stores data with a link to its policy, each purpose, what a
+no changes, how to withdraw, which data is kept, for how long and where, and the player's rights. `example/notice.js` shows its
+shape with invented facts. A notice with a gap makes the constructor throw. That finds empty lines, not untrue ones: whether it
+is complete and correct is for you to check, with a lawyer if need be.
+
+- **The window** gives "refuse" and "accept" the same look, size and place, and lets the player choose by purpose with nothing
+  ticked. An ad needs every purpose, so leaving one out is a no. Presses in the first half second don't count, because they may
+  belong to a double tap in the game.
+- **The record** is stored on the ad host under `playgama-consent-choice`: the answer, the purposes, the time, the notice's
+  version and SHA-256, the language and this package's version. If it can't be stored, there is no consent. `platform.record`
+  returns the answer in force.
+- **It ends** after `lastsMs`, also while the page is open. It also ends when anything in the notice changes, in any language.
+- **To withdraw**, the player says no in the game, and `forget` clears the ad host, this record included. A new yes is asked in
+  full.
+- **As proof** it has limits. The record sits in the player's browser, where they can change it, and it is gone after a
+  withdrawal. Nothing is sent to you. To show later what players were asked, keep each notice, its `noticeDigest` and dated
+  screenshots of the window.
+
 ## Not verified
 
+- Whether Playgama accepts a publisher's own consent on any plan, and which signal it would need.
+- The window follows the [CNIL's recommendation](https://www.cnil.fr/fr/cookies-et-autres-traceurs/regles/cookies) as we read
+  it. No lawyer has checked it.
 - No real ad has been requested through this package. Whether Playgama fills an ad inside such a frame, and whether it
   wants the frame's host or the game's host registered, is not documented.
 - No real consent platform has been connected.
@@ -122,7 +169,7 @@ BROWSER_CHANNEL= npm run check    # with Playwright's own Chromium
 `example/` is the smallest game and ad host, with stand-ins for the platform and the ad. No check contacts Playgama or a
 consent platform.
 
-To release, set the version in `package.json`, merge, and push a tag such as `v0.1.1`. The versions of the game and the ad
+To release, set the version in `package.json` and `src/version.ts`, merge, and push a tag such as `v0.1.1`. The versions of the game and the ad
 host must match in their first two numbers.
 
 ## Licence

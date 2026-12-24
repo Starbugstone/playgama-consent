@@ -1,0 +1,2 @@
+.card { position: fixed; inset: 0; display: grid; place-content: center; gap: 16px; background: #f4f1ff; font: 700 20px system-ui, sans-serif; text-align: center; }
+.card button { font: inherit; padding: 14px 24px; }

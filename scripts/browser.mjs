@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const types = { '.html': 'text/html', '.js': 'text/javascript' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 const serve = async (headers) => {
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
@@ -24,7 +24,7 @@ const serve = async (headers) => {
 };
 
 let game = '';
-const servers = [await serve(() => ({})), await serve(() => ({ 'content-security-policy': `frame-ancestors ${game}` }))];
+const servers = [await serve(() => ({})), await serve(() => ({ 'content-security-policy': `frame-ancestors ${game}; style-src 'self'; script-src 'self'` }))];
 game = `http://127.0.0.1:${servers[0].address().port}`;
 // another site as well as another port, so cookies are apart too
 const host = `http://localhost:${servers[1].address().port}`;
@@ -35,12 +35,13 @@ try {
   const context = await browser.newContext({ viewport: { width: 375, height: 690 } });
   context.setDefaultTimeout(8000);
   const outside = [];
-  await context.route('**/*', (route) => {
+  const guard = (route) => {
     const { origin } = new URL(route.request().url());
     if (origin === game || origin === host) return route.continue();
     outside.push(route.request().url());
     return route.abort();
-  });
+  };
+  await context.route('**/*', guard);
   const hostRequests = [];
   context.on('request', (r) => { if (r.url().startsWith(host)) hostRequests.push(r.url()); });
 
@@ -192,6 +193,187 @@ try {
     await page.locator('#pretend-break').getByText('Close').click();
     assert.deepEqual(await run, [null, 'granted', 'granted', null, 'none', null, 'undefined']);
   });
+
+  // Our own consent window. Each journey is a new player with a browser context of its own, so three run at a time.
+  const journeys = [];
+  const own = (name, work) => void journeys.push(() => journey(name, work));
+  const journey = async (name, work) => {
+    const player = await browser.newContext({ viewport: { width: 375, height: 690 } });
+    player.setDefaultTimeout(8000);
+    await player.route('**/*', guard);
+    const tab = async (extra = '') => {
+      const p = await player.newPage();
+      await p.goto(`${game}/game.html?host=${encodeURIComponent(`${host}/breaks.html?own&game=${encodeURIComponent(game)}${extra}`)}`);
+      const inside = p.frameLocator('iframe');
+      return {
+        page: p, inside,
+        press: (id) => p.locator(id).click(),
+        log: (text) => p.locator('#log', { hasText: text }).waitFor(),
+        /** Once the window takes presses. */
+        answer: async (label) => {
+          await inside.getByRole('dialog').waitFor();
+          await p.waitForTimeout(600);
+          await inside.getByRole('button', { name: label }).click();
+        },
+        inner: () => p.frames().find((f) => f.url().startsWith(host)),
+      };
+    };
+    /** What the ad host holds, read from a page of its own. */
+    const held = async (work = () => Object.keys(localStorage), arg) => {
+      const p = await player.newPage();
+      await p.goto(`${host}/breaks.html`);
+      const value = await p.evaluate(work, arg);
+      await p.close();
+      return value;
+    };
+    try {
+      await step(name, () => work({ player, tab, held }));
+    } finally {
+      await player.close();
+    }
+  };
+  const KEY = 'playgama-consent-choice';
+
+  own('our window: says who and what for, treats both answers alike, and presses nothing for the player', async ({ player, tab }) => {
+    // the second half of a double tap: "Accept all" is pressed the moment it appears
+    await player.addInitScript(() => new MutationObserver((_, watch) => {
+      const accept = document.querySelectorAll('.consent-choice button')[1];
+      if (accept) { watch.disconnect(); accept.click(); window.pressed = accept.textContent; }
+    }).observe(document, { childList: true, subtree: true }));
+    const t = await tab();
+    await t.press('#yes');
+    await t.inside.getByRole('dialog').waitFor();
+    assert.equal(await t.inner().evaluate(() => window.pressed), 'Accept all');
+    assert.equal(await t.inside.getByRole('dialog').count(), 1);
+    const looks = await t.inner().evaluate(() => {
+      const [refuse, accept, choose] = [...document.querySelectorAll('.consent-choice button')].map((b) => {
+        const { backgroundColor, color, fontSize, fontWeight, borderColor } = getComputedStyle(b);
+        const { width, height, top, bottom } = b.getBoundingClientRect();
+        return { look: { backgroundColor, color, fontSize, fontWeight, borderColor, width: Math.round(width), height }, top, bottom };
+      });
+      return {
+        alike: JSON.stringify(refuse.look) === JSON.stringify(accept.look), sameRow: refuse.top === accept.top, tall: refuse.look.height,
+        seen: choose.bottom <= innerHeight, sideways: document.documentElement.scrollWidth > innerWidth,
+        focus: document.activeElement.tagName, language: document.querySelector('.consent-choice').lang,
+        ticked: document.querySelectorAll('input:checked').length, links: [...document.querySelectorAll('a')].map((a) => `${a.href} ${a.target} ${a.rel}`),
+      };
+    });
+    assert.deepEqual({ ...looks, tall: looks.tall >= 48 }, {
+      alike: true, sameRow: true, tall: true, seen: true, sideways: false, focus: 'H1', language: 'en', ticked: 0,
+      links: ['ads', 'counter', 'games'].map((n) => `https://${n}.example/privacy _blank noopener noreferrer`),
+    });
+    if (process.env.SHOTS) await t.page.screenshot({ path: `${process.env.SHOTS}/own-window.png` });
+  });
+  own('our window: a no is one press, and a no in the game too', async ({ tab, held }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.answer('Refuse all');
+    await t.log('no ads');
+    assert.equal(await t.page.evaluate(() => preference.answer.choice), 'denied');
+    assert.deepEqual(await held(), []);
+  });
+  own('our window: one purpose is not enough, all of them are, by keyboard too', async ({ tab }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.answer('Choose by purpose');
+    await t.inside.getByLabel('Count ads').check();
+    if (process.env.SHOTS) await t.page.screenshot({ path: `${process.env.SHOTS}/own-purposes.png` });
+    await t.inside.getByRole('button', { name: 'Save my choice' }).click();
+    await t.log('no ads');
+    await t.press('#yes');
+    await t.answer('Choose by purpose');
+    await t.page.keyboard.press('Space'); // the first purpose has the focus
+    await t.inside.getByLabel('Count ads').check();
+    await t.inside.getByRole('button', { name: 'Save my choice' }).click();
+    await t.log('consent: granted');
+  });
+  own('our window: a yes leaves a record on the ad host only, and is not asked again', async ({ tab, held }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.answer('Accept all');
+    await t.log('consent: granted');
+    const [record, digest] = await held(async (key) => {
+      const { noticeDigest } = await import('/dist/choice.js');
+      const { notice } = await import('/notice.js');
+      return [JSON.parse(localStorage.getItem(key)), await noticeDigest(notice('1'))];
+    }, KEY);
+    assert.ok(Math.abs(Date.now() - record.at) < 60_000);
+    assert.deepEqual({ ...record, at: 0 }, { choice: 'granted', accepted: ['device', 'measure'], at: 0, version: '1', digest, language: 'en', release: record.release });
+    assert.deepEqual(await t.page.evaluate(() => Object.keys(localStorage)), ['example-choice']);
+    const later = await tab();
+    await later.press('#break');
+    await later.inside.getByText('Close').waitFor();
+    assert.equal(await later.inner().evaluate(() => typeof window.__tcfapi), 'undefined'); // nobody is told it is a certified platform
+    await later.inside.getByText('Close').click();
+    await later.log('back in the game');
+  });
+  own('our window: a changed notice or an old answer is asked again, and gives no ad meanwhile', async ({ tab, held }) => {
+    const t = await tab();
+    await t.press('#yes');
+    await t.answer('Accept all');
+    await t.log('consent: granted');
+    const changed = await tab('&notice=2');
+    await changed.press('#break');
+    await changed.log('no ad (asking)');
+    await held((key) => localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), at: Date.now() - 181 * 24 * 60 * 60 * 1000 })), KEY);
+    await t.press('#break');
+    await t.log('no ad (asking)');
+  });
+  own('our window: a no in another tab takes the ad away and leaves no record', async ({ tab, held }) => {
+    const t = await tab();
+    await t.page.evaluate(() => localStorage.setItem('save', 'level 9'));
+    await t.press('#yes');
+    await t.answer('Accept all');
+    await t.log('consent: granted');
+    await t.press('#break');
+    await t.inside.getByText('Close').waitFor();
+    const other = await tab();
+    await other.press('#no');
+    await other.log('no ads');
+    await t.log('back in the game');
+    assert.equal(await t.page.locator('iframe').count(), 0);
+    assert.deepEqual(await held(), []);
+    assert.equal(await t.page.evaluate(() => localStorage.save), 'level 9');
+    await t.press('#yes'); // and a new yes is asked in full
+    await t.answer('Accept all');
+    await t.log('consent: granted');
+  });
+  own('our window: without storage there is no yes', async ({ player, tab }) => {
+    await player.addInitScript((origin) => {
+      if (location.origin === origin) Storage.prototype.setItem = () => { throw new Error('full'); };
+    }, host);
+    const t = await tab();
+    await t.press('#yes');
+    await t.answer('Accept all');
+    await t.log('consent: none');
+    await t.press('#break');
+    await t.log('no ad');
+  });
+  for (const who of ['no', 'unknown']) {
+    own(`who may see ads is "${who}": no question, no ad, nothing stored`, async ({ tab, held }) => {
+      const t = await tab(`&who=${who}`);
+      await t.press('#yes');
+      await t.log('consent: none');
+      await t.press('#break');
+      await t.log('no ad');
+      assert.deepEqual(await held(), []);
+      assert.equal(await held(() => document.cookie), '');
+    });
+  }
+  own('our window: fits a small phone in French, under a policy without inline styles', async ({ tab }) => {
+    const t = await tab('&language=fr');
+    await t.page.setViewportSize({ width: 320, height: 480 });
+    await t.press('#yes');
+    await t.inside.getByRole('dialog').waitFor();
+    const fits = await t.inner().evaluate(() => {
+      const [text, answers] = document.querySelector('.consent-choice').children;
+      return [text.clientHeight, text.scrollHeight > text.clientHeight, answers.getBoundingClientRect().bottom <= innerHeight, document.documentElement.scrollWidth <= innerWidth];
+    });
+    if (process.env.SHOTS) await t.page.screenshot({ path: `${process.env.SHOTS}/own-small-fr.png` });
+    assert.deepEqual(fits.slice(1), [true, true, true]);
+    assert.ok(fits[0] >= 160, `room to read: ${fits[0]}px`);
+  });
+  await Promise.all([1, 2, 3].map(async () => { while (journeys.length) await journeys.shift()(); }));
   assert.deepEqual(outside, []);
   console.log('ok  nothing outside the two pages was requested');
 } finally {

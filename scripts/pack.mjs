@@ -17,10 +17,12 @@ try {
   if (first.hash !== second.hash) throw new Error('Two packs of the same source differ');
   const strange = first.files.filter((f) => !/^(dist\/[\w-]+\.(js|d\.ts)|package\.json|README\.md)$/.test(f));
   if (strange.length) throw new Error(`Not for the release: ${strange}`);
-  const { dependencies, scripts } = JSON.parse(readFileSync(`${root}package.json`, 'utf8'));
+  const { dependencies, scripts, version } = JSON.parse(readFileSync(`${root}package.json`, 'utf8'));
   if (dependencies || ['install', 'preinstall', 'postinstall', 'prepare'].some((s) => scripts[s])) throw new Error('A release has no dependencies and runs nothing on install');
-  for (const entry of ['index', 'host', 'pretend']) await import(`${root}dist/${entry}.js`);
-  // the game's half must not hold a Playgama address, or lead to one
+  for (const entry of ['index', 'host', 'choice', 'pretend']) await import(`${root}dist/${entry}.js`);
+  const { VERSION } = await import(`${root}dist/version.js`);
+  if (VERSION !== version) throw new Error(`src/version.ts says ${VERSION}, package.json ${version}`);
+  // neither the game's half nor our own consent window may hold Playgama's address or the IAB's interface, or lead to them
   const seen = new Set();
   const walk = (file) => {
     if (seen.has(file)) return;
@@ -30,6 +32,7 @@ try {
     for (const [, next] of text.matchAll(/from '\.\/([\w-]+\.js)'/g)) walk(next);
   };
   walk('index.js');
+  walk('choice.js');
   console.log(`${second.filename}\nsha512-${second.hash}`);
 } finally {
   rmSync(temporary, { recursive: true });

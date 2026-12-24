@@ -1,26 +1,29 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GRANTED_KEY, serveFrame } from '../src/host';
+import { GRANTED_KEY, PlaygamaSource, TcfPlatform, serveFrame, type ConsentPlatform, type HostOptions } from '../src/host';
 import type { AdEvents } from '../src/playgama';
 import type { Consent } from '../src/protocol';
 import { hostPage, memory, settle } from './world';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function serve(local = memory(), databases?: Parameters<typeof hostPage>[1]) {
+function serve(local = memory(), databases?: Parameters<typeof hostPage>[1], eligible: HostOptions['eligible'] = () => true) {
   const page = hostPage(local, databases);
   const platform = {
-    state: 'pending' as Consent, answered: false, starts: 0, onChange: (): void => {},
+    signal: 'own' as const, state: 'pending' as Consent, answered: false, starts: 0, onChange: (): void => {},
     start(): void { platform.starts++; },
     say(state: Consent, answered = false): void { Object.assign(platform, { state, answered }); platform.onChange(); },
   };
   const source = {
-    prepared: 0, asked: [] as AdEvents[],
+    accepts: ['own'] as const, prepared: 0, asked: [] as AdEvents[],
     prepare(): void { source.prepared++; },
     request(on: AdEvents): void { source.asked.push(on); },
   };
-  serveFrame({ gameOrigin: 'https://game.example', platform, source });
+  serveFrame({ gameOrigin: 'https://game.example', eligible, platform, source });
   return { ...page, platform, source, heard: () => page.said.map((m) => (m.type === 'consent' ? m.state : m.type)) };
 }
+
+const tcf = () => new TcfPlatform({ snippet: () => {}, playgama: async () => null });
+const playgama = () => new PlaygamaSource({ clid: 'public', gameId: 'game' });
 
 /** A host where the platform has asked for the yes `a`, and was told yes. */
 const agreed = () => {
@@ -220,7 +223,59 @@ describe('the ad host', () => {
   it('does nothing outside a frame', () => {
     const h = hostPage();
     (window as unknown as { parent: unknown }).parent = window;
-    serveFrame({ gameOrigin: 'https://game.example', platform: null!, source: null! });
+    serveFrame({ gameOrigin: 'https://game.example', eligible: () => true, platform: tcf(), source: playgama() });
     expect(h.said).toEqual([]);
+  });
+
+  it.each<[string, HostOptions['eligible']]>([
+    ['no', () => false], ['not known', () => null], ['not known yet', async () => null], ['something else', () => 'yes' as never],
+    ['a failure', () => { throw new Error(); }], ['a late failure', () => Promise.reject(new Error())],
+  ])('nobody is asked, and nothing is loaded, when the rule for who may see ads says: %s', async (_, eligible) => {
+    for (const type of ['confirm', 'prepare'] as const) {
+      const h = serve(agreed(), undefined, eligible);
+      h.hear({ type, yes: 'a' });
+      h.hear({ type: 'request' });
+      await settle();
+      expect(h.platform.starts + h.source.prepared + h.source.asked.length).toBe(0);
+      expect(h.heard()).toEqual(['hello', 'none', 'none']);
+    }
+  });
+
+  it('a player who may no longer see ads leaves nothing behind, while a rule that failed clears nothing', async () => {
+    const left = async (eligible: HostOptions['eligible']) => {
+      const h = serve(agreed(), undefined, eligible);
+      h.hear({ type: 'prepare', yes: 'a' });
+      await settle();
+      return h.local.data.size;
+    };
+    expect(await left(() => false)).toBe(0);
+    expect(await left(() => null)).toBe(1);
+  });
+
+  it('waits for the rule, and asks it again for every job', async () => {
+    let tell = (_: boolean): void => {};
+    const rule = vi.fn(() => new Promise<boolean>((resolve) => { tell = resolve; }));
+    const h = serve(agreed(), undefined, rule);
+    h.hear({ type: 'prepare', yes: 'a' });
+    await settle();
+    expect(h.platform.starts).toBe(0);
+    tell(true);
+    await settle();
+    expect(h.platform.starts).toBe(1);
+    const next = serve(h.local, undefined, rule);
+    next.hear({ type: 'prepare', yes: 'a' });
+    expect(rule).toHaveBeenCalledTimes(2);
+  });
+
+  it('will not start without a rule for who may see ads', () => {
+    hostPage();
+    expect(() => serveFrame({ gameOrigin: 'https://game.example', platform: tcf(), source: playgama() } as unknown as HostOptions)).toThrow('rule');
+  });
+
+  it("Playgama's SDK takes a certified platform's signal, and never our own window's", () => {
+    hostPage();
+    const own = { signal: 'own', state: 'granted', answered: true, onChange: () => {}, start: () => {} } satisfies ConsentPlatform;
+    expect(() => serveFrame({ gameOrigin: 'https://game.example', eligible: () => true, platform: own, source: playgama() })).toThrow('own');
+    expect(() => serveFrame({ gameOrigin: 'https://game.example', eligible: () => true, platform: tcf(), source: playgama() })).not.toThrow();
   });
 });

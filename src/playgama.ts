@@ -1,6 +1,7 @@
 // One manual interstitial from Playgama's SDK v0.3 (https://wiki.playgama.com/playgama-ad/integration/standalone-sdk).
 // Nothing is loaded before the first `prepare` or `request`. No other format is offered: no preroll, banner, rewarded ad
 // or automatic interstitial.
+import type { Signal } from './platform';
 
 interface OutOfPageAd {
   readonly state: string;
@@ -27,6 +28,8 @@ export interface AdEvents {
 }
 
 export interface AdSource {
+  /** The consent signals that the service documents it can work with. The host refuses to start with any other platform. */
+  readonly accepts: readonly Signal[];
   /** Loads the SDK ahead of a request, so the ad itself can be asked for close to its moment. */
   prepare(wanted: () => boolean): void;
   request(on: AdEvents): void;
@@ -41,6 +44,8 @@ export interface PlaygamaOptions {
 
 /** The SDK documents no way to take back a request or a `show`. Removing the frame it runs in does. */
 export class PlaygamaSource implements AdSource {
+  /** The SDK documents that it reads IAB TCF 2.x, and no other way to tell it an answer. */
+  readonly accepts = ['tcf'] as const;
   /** One load and one start per page: a blocked or broken SDK stays that way and is never fetched again. */
   private script: Promise<PgAds> | null = null;
   private started: Promise<void> | null = null;

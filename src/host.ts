@@ -2,17 +2,25 @@
 // asks the consent platform before anything is loaded from Playgama, on every visit, and it answers "no" to everything
 // that is not a clear yes.
 import type { AdSource } from './playgama';
+import type { ConsentPlatform } from './platform';
 import { unwrap, wrap, type FromHost, type ToHost } from './protocol';
-import type { ConsentPlatform } from './tcf';
 
 export { PlaygamaSource, type AdEvents, type AdSource, type PlaygamaOptions } from './playgama';
+export type { ConsentPlatform, Signal } from './platform';
 export type { Consent } from './protocol';
-export { PURPOSES, STRING_LASTS_MS, TcfPlatform, type ConsentPlatform, type TcData, type TcfApi, type TcfPlatformOptions } from './tcf';
+export { PURPOSES, STRING_LASTS_MS, TcfPlatform, type TcData, type TcfApi, type TcfPlatformOptions } from './tcf';
 
 export interface HostOptions {
   /** The game's origin, such as `https://game.example`. The server must also forbid every other page to frame this one
    *  (Content-Security-Policy: frame-ancestors). */
   readonly gameOrigin: string;
+  /**
+   * The publisher's own rule for who may be offered ads, by age above all. It runs for every job, before the platform.
+   * Only `true` goes on: with `false`, `null` (not known) or an error, nobody is asked, nothing is loaded and there is no
+   * ad. `false` also clears what this host holds. There is no default, and this package does not decide or check anyone's
+   * age. A player's word about their age proves nothing.
+   */
+  readonly eligible: () => boolean | null | Promise<boolean | null>;
   readonly platform: ConsentPlatform;
   readonly source: AdSource;
 }
@@ -24,7 +32,10 @@ export interface HostOptions {
  */
 export const GRANTED_KEY = 'playgama-consent-granted';
 
-export function serveFrame({ gameOrigin, platform, source }: HostOptions): void {
+/** Throws when the source does not document that it can work with the platform's kind of answer. */
+export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptions): void {
+  if (!source.accepts.includes(platform.signal)) throw new Error(`This ad source has no documented way to respect a consent of kind "${platform.signal}"`);
+  if (typeof eligible !== 'function') throw new Error('A rule for who may be offered ads is needed');
   const id = window.location.hash.slice(1);
   if (window.parent === window || !id) return;
   const say = (message: FromHost): void => window.parent.postMessage(wrap(id, message), gameOrigin);
@@ -55,6 +66,18 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
     });
   };
 
+  const begin = async (): Promise<void> => {
+    const may = await ask(eligible);
+    if (may !== true) {
+      if (may === false) await wipe();
+      say({ type: 'consent', state: 'none' });
+      return say({ type: 'none' });
+    }
+    // so that the platform asks: a grant for another yes would not count
+    if (grantedFor() !== yes) await wipe();
+    platform.start();
+  };
+
   window.addEventListener('message', (e: MessageEvent<unknown>) => {
     if (e.source !== window.parent || e.origin !== gameOrigin) return;
     const message = unwrap<ToHost>(e.data, id);
@@ -69,8 +92,7 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
         say({ type: 'consent', state: platform.state === 'granted' && !allowed() ? 'none' : platform.state });
         proceed();
       };
-      // so that the platform asks: a grant for another yes would not count
-      void (grantedFor() === yes ? Promise.resolve() : wipe()).then(() => platform.start());
+      void begin();
     } else if (message.type === 'request' && job === 'prepare') {
       requested = true;
       proceed();
@@ -86,6 +108,14 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
     }
   });
   say({ type: 'hello' });
+}
+
+async function ask(rule: HostOptions['eligible']): Promise<boolean | null> {
+  try {
+    return await rule();
+  } catch {
+    return null;
+  }
 }
 
 function grantedFor(): string | null {

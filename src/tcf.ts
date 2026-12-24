@@ -2,6 +2,7 @@
 // https://github.com/InteractiveAdvertisingBureau/GDPR-Transparency-and-Consent-Framework/blob/master/TCFv2/IAB%20Tech%20Lab%20-%20CMP%20API%20v2.md
 // Playgama documents that its SDK reads the same `__tcfapi`, so the platform must be on the page first. This package only
 // reads the signal. It never writes one, and a game's own question never becomes one.
+import type { ConsentPlatform } from './platform';
 import type { Consent } from './protocol';
 import { readTcString } from './tc-string';
 
@@ -33,16 +34,6 @@ export function answerIn(tc: TcData, now: number): 'granted' | 'refused' | 'none
   return PURPOSES.every((p) => string.purposes.has(p) && tc.purpose?.consents?.[p] === true) ? 'granted' : 'refused';
 }
 
-export interface ConsentPlatform {
-  readonly state: Consent;
-  /** The state is what the player has just answered in the platform's own window, on this page; not one it remembers. */
-  readonly answered: boolean;
-  /** Called on every change, at any time. */
-  onChange: () => void;
-  /** Called once per page, after the player has said yes in the game. It asks the player if it holds no valid answer. */
-  start(): void;
-}
-
 export interface TcfPlatformOptions {
   /** Runs the platform's own snippet, as its supplier gives it. The snippet must leave `window.__tcfapi` in place at once,
    *  as the CMP API requires. */
@@ -57,6 +48,7 @@ export interface TcfPlatformOptions {
 }
 
 export class TcfPlatform implements ConsentPlatform {
+  readonly signal = 'tcf';
   answered = false;
   private said: Consent = 'pending';
   /** When the string behind a yes grows too old: that can happen while the page is open. */
