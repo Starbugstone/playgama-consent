@@ -214,8 +214,8 @@ export class StapePlatform implements ConsentPlatform {
   private holds(): boolean {
     const { yes } = this;
     if (!yes) return false;
-    if (cookies() !== yes.cookies) yes.until = 0;
-    return this.now() < yes.until;
+    if (this.now() >= yes.until || cookies() !== yes.cookies) yes.until = 0;
+    return yes.until > 0;
   }
 
   /** For good: nothing that Stape says later brings an ended answer back. */

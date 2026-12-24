@@ -305,6 +305,8 @@ describe('the two windows', () => {
     expect(s.platform.state).toBe('granted');
     vi.setSystemTime(NOW + 5000);
     expect(s.platform.state).toBe('none');
+    vi.setSystemTime(NOW + 4999); // a clock set back
+    expect(s.platform.state).toBe('none');
   });
 
   it.each([['its date', () => vi.setSystemTime(NOW + STRING_LASTS_MS)], ['its cookie', (s: ReturnType<typeof stape>) => { s.jar.text = ''; }]])('a yes that has lost %s is not renewed by what follows', (_, end) => {

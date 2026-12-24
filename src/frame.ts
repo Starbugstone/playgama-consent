@@ -68,6 +68,7 @@ export class BreakFrame implements Breaks {
     return new Promise((resolve) => {
       const yes = this.options.yes();
       if (yes === null || signal?.aborted) return resolve('none');
+      let pending = false;
       const line = this.open('consent', yes, signal, (message) => {
         if (message.type === 'hello') {
           line.wait();
@@ -76,7 +77,8 @@ export class BreakFrame implements Breaks {
           this.consent = 'none';
           line.close();
         } else if (message.type === 'consent') {
-          if (message.state === 'none' && this.consent === 'pending') this.quiet();
+          if (message.state === 'none' && pending) this.quiet();
+          pending = message.state === 'pending';
           this.consent = message.state;
           if (message.state === 'asking') line.stopWaiting();
           else if (message.state === 'pending') line.wait();

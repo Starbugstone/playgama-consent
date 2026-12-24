@@ -303,6 +303,7 @@ describe('the frame', () => {
     void breaks.confirm();
     page.frames.at(-1)!.hear({ type: 'hello' });
     page.frames.at(-1)!.hear({ type: 'consent', state: 'pending' });
+    void breaks.confirm(AbortSignal.abort()); // changes nothing for the one under way
     page.frames.at(-1)!.hear({ type: 'consent', state: 'none' });
     expect(await next(), 'also when it was asked to confirm').toBe(0);
 

@@ -65,7 +65,7 @@ for the question and once for each break that asks for an ad. With 10,000 reques
 about 300 a day, and probably fewer: the loader's own requests count too. **Above the limit, Stape switches the container off, and it stays off the next month too**, until someone pays. Leave
 automatic upgrades off. ([Stape's answer on this](https://stape.io/helpdesk/knowledgebase/will-requests-be-renewed-in-the-next-billing-period-if-exceed-the-free-plan-limit).)
 
-**When Stape is off, or doesn't load,** the game goes on without ads. The first break waits in vain for `patienceMs`, behind an empty frame. The
+**When Stape is off, or doesn't load,** the game goes on without ads. The first break waits in vain, for `patienceMs` or ten seconds, whichever is shorter, behind an empty frame. The
 next ten minutes of breaks don't wait at all, then one tries again. A player who says yes still gets the window about Playgama, then
 the same wait, and no ad. So watch the count, and don't open this
 to all players on the free plan.
