@@ -8,6 +8,7 @@ import { unwrap, wrap, type FromHost, type ToHost } from './protocol';
 export { PlaygamaSource, type AdEvents, type AdSource, type PlaygamaOptions } from './playgama';
 export type { ConsentPlatform, Signal } from './platform';
 export type { Consent } from './protocol';
+export { STAPE_CMP_ID, STAPE_COOKIES, STAPE_PATIENCE_MS, StapePlatform, type StapePlatformOptions } from './stape';
 export { PURPOSES, STRING_LASTS_MS, TcfPlatform, type TcData, type TcfApi, type TcfPlatformOptions } from './tcf';
 
 export interface HostOptions {
@@ -111,7 +112,7 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
     }
     // what is left from another yes goes first, so that the platform asks; if it can't go, the player's no still waits
     const known = heldFor(GRANTED_KEY) === yes || heldFor(REFUSED_KEY) === yes;
-    const clean = may === false || (may === true && !known) ? await wipe() : true;
+    const clean = may === false || (may === true && !known) ? await wipe(platform.cookies) : true;
     if (over) return;
     if (may !== true || !clean) {
       say({ type: 'consent', state: 'none' });
@@ -156,7 +157,7 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
     if (!message) return;
     if (message.type === 'forget' && !job) {
       job = 'forget';
-      void wipe().then((done) => say({ type: done ? 'forgotten' : 'none' }));
+      void wipe(platform.cookies).then((done) => say({ type: done ? 'forgotten' : 'none' }));
     } else if ((message.type === 'confirm' || message.type === 'prepare') && !job) {
       job = message.type;
       yes = message.yes;
@@ -215,8 +216,9 @@ function store(key: string, value: string | null): void {
 }
 
 /** Local and session storage, IndexedDB, and the cookies set for this host at the root path. Without a Domain attribute a
- *  cookie is removed here only, never from the parent domain. False when a removal is known to have failed. */
-async function wipe(): Promise<boolean> {
+ *  cookie is removed here only, never from the parent domain. False when a removal is known to have failed, or when one of
+ *  the platform's own cookies is still there. */
+async function wipe(own: readonly string[] = []): Promise<boolean> {
   try {
     window.localStorage.clear();
     window.sessionStorage.clear();
@@ -227,6 +229,7 @@ async function wipe(): Promise<boolean> {
       // a frame may only write such cookies, and partitioned ones are kept apart
       for (const jar of ['', '; Partitioned']) document.cookie = `${name}=; Max-Age=0; Path=/; Secure; SameSite=None${jar}`;
     }
+    if (document.cookie.split(';').some((pair) => own.includes(pair.split('=')[0]!.trim()))) return false;
     const names = (await window.indexedDB.databases()).flatMap(({ name }) => name ?? []);
     const removed = await Promise.all(names.map((name) => new Promise<boolean>((resolve) => {
       const removal = window.indexedDB.deleteDatabase(name);

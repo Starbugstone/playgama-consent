@@ -64,7 +64,7 @@ export function gamePage(): { frames: Frame[]; mount: (frame: HTMLIFrameElement)
 
 /** The ad host's page inside the game's. */
 /** `databases`: IndexedDB on that host, by name; `blocked` ones are open in another tab. */
-export function hostPage(local = memory(), databases = new Map<string, 'free' | 'blocked'>()): {
+export function hostPage(local = memory(), databases = new Map<string, 'free' | 'blocked'>(), cookie = 'left=1'): {
   local: ReturnType<typeof memory>;
   said: FromHost[];
   cookies: string[];
@@ -94,7 +94,7 @@ export function hostPage(local = memory(), databases = new Map<string, 'free' | 
     },
   };
   vi.stubGlobal('window', { ...on, parent, location: { hash: '#job' }, localStorage: local, sessionStorage: memory(), indexedDB });
-  vi.stubGlobal('document', { documentElement: {}, get cookie() { return 'left=1'; }, set cookie(v: string) { cookies.push(v); } });
+  vi.stubGlobal('document', { documentElement: {}, get cookie() { return cookie; }, set cookie(v: string) { cookies.push(v); } });
   return {
     local, said, cookies,
     otherTab: (key = null, newValue = null) => [...on.storage].forEach((fn) => fn({ key, newValue })),
