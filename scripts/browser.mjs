@@ -736,7 +736,7 @@ try {
     await t.inside.getByText('Close').waitFor();
     assert.equal(source.length, 4);
   });
-  stape('Stape: a yes that ends during an ad is asked again, although the clock goes back', async ({ player, tab, source }) => {
+  stape('Stape: a yes that ends during an ad stays ended when the clock goes back, and a new one counts', async ({ player, tab, source }) => {
     const t = await tab();
     await t.press('#yes');
     await t.ours('Accept all');
@@ -746,7 +746,7 @@ try {
     await t.inside.getByText('Close').waitFor();
     await t.page.frames().find((f) => f.url().startsWith(nearHost)).evaluate(() => { const { now } = Date; Date.now = () => now() + 3_601_000; });
     await t.log('back in the game');
-    assert.deepEqual(await cookies(player), []);
+    assert.equal((await cookies(player)).length, 2);
     await t.press('#break'); // in a new frame, with the right time
     await t.log('no ad');
     assert.deepEqual(source, ['prepare', 'request']);

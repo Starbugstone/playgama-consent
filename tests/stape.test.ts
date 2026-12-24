@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serveFrame, type AdSource } from '../src/host';
 import type { ConsentPlatform } from '../src/platform';
 import type { Consent } from '../src/protocol';
-import { STAPE_COOKIES, STAPE_PATIENCE_MS, StapePlatform, decisionIn, stringIn, type StapeDecision, type StapePlatformOptions } from '../src/stape';
+import { STAPE_COOKIES, STAPE_ENDED_KEY, STAPE_PATIENCE_MS, StapePlatform, decisionIn, stringIn, type StapeDecision, type StapePlatformOptions } from '../src/stape';
 import { STRING_LASTS_MS, type TcData } from '../src/tcf';
 import { NOW, bin, core, shown, vendorBits } from './tc';
-import { hostPage, settle } from './world';
+import { hostPage, memory, settle } from './world';
 
 /** Stape's own example of a decision, for a player asked under GDPR with TCF. */
 const decided = (more: StapeDecision = {}): StapeDecision & Record<string, unknown> => ({
@@ -89,12 +89,9 @@ describe('the two windows', () => {
   type Hear = { ready: (d: StapeDecision) => void; change: (d: StapeDecision) => void; tcf: (t: TcData | null, ok?: boolean) => void };
 
   /** `arrive` puts Stape's two interfaces on the page, as its scripts do some time after the snippet has run. */
-  function stape(playgama = ourWindow(), options: Partial<StapePlatformOptions> = {}, jar = { text: '' }, page: Record<string, unknown> = {}) {
+  function stape(playgama = ourWindow(), options: Partial<StapePlatformOptions> = {}, jar = { text: '' }, page: Record<string, unknown> = { localStorage: memory() }) {
     if (!('window' in globalThis)) vi.stubGlobal('window', page);
-    vi.stubGlobal('document', { ...globalThis.document, get cookie() { return jar.text; }, set cookie(set: string) {
-      const [, name] = /^([^=]+)=; Max-Age=0; Path=\/$/.exec(set)!;
-      jar.text = jar.text.split('; ').filter((c) => !c.startsWith(`${name}=`)).join('; ');
-    } });
+    vi.stubGlobal('document', { ...globalThis.document, get cookie() { return jar.text; }, set cookie(_: string) { throw new Error('the adapter writes no cookie'); } });
     const on: Partial<Hear> = {};
     const snippet = vi.fn();
     const platform = new StapePlatform({ snippet, vendors: [7, 9], playgama, ...options });
@@ -205,6 +202,7 @@ describe('the two windows', () => {
   it.each<[string, (said: StapeDecision) => string]>([
     ['another string', (said) => `euconsent-v2=another; ${cookie(said)}`],
     ['another string of the same length', (said) => `euconsent-v2=${'A'.repeat(String(tc().tcString).length)}; ${cookie(said)}`],
+    ["another platform's valid string", (said) => `euconsent-v2=${tc({}, { cmp: 507 }).tcString}; ${cookie(said)}`],
     ['a string twice and no decision', () => `${theirs}; ${theirs}`],
     ['two decisions', (said) => `${theirs}; ${cookie(said)}; ${cookie(said)}`],
     ['a partial no from another tab', (said) => `${theirs}; ${cookie({ ...said, decision: 'partial' })}`],
@@ -299,41 +297,52 @@ describe('the two windows', () => {
     expect([s.platform.state, s.platform.answered]).toEqual(['refused', false]);
   });
 
-  it.each([['string', NOW - STRING_LASTS_MS + 5000, NOW, undefined], ['decision', NOW, NOW - STRING_LASTS_MS + 5000, undefined], ["end that Stape gives", NOW, NOW, NOW / 1000 + 5]])('a yes lasts no longer than its %s', (_, updated, timestamp, end) => {
-    const s = stape(ourWindow('granted'));
+  const ENDS: [string, number, number, number | undefined][] = [
+    ['string', NOW - STRING_LASTS_MS + 5000, NOW, undefined],
+    ['decision', NOW, NOW - STRING_LASTS_MS + 5000, undefined],
+    ['end that Stape gives', NOW, NOW, NOW / 1000 + 5],
+  ];
+  /** A visit on which Stape still has an answer from an earlier one. */
+  const visit = (jar: { text: string }, page: Record<string, unknown>, [, updated, timestamp, end]: (typeof ENDS)[number]) => {
+    vi.unstubAllGlobals();
+    const s = stape(ourWindow('granted'), {}, jar, { localStorage: page.localStorage });
     s.platform.start();
     s.arrive();
     s.on.ready({ ...decided({ timestamp }), ...(end && { expires_at: end }) });
     s.on.tcf(tc({ eventStatus: 'tcloaded' }, { updated }));
-    expect(s.platform.state).toBe('granted');
+    return s;
+  };
+
+  it.each(ENDS)('a yes lasts no longer than its %s, and a clock set back does not bring it back', (...answer) => {
+    const [jar, page] = [{ text: '' }, { localStorage: memory() }];
+    const s = visit(jar, page, answer);
     vi.setSystemTime(NOW + 4999);
     expect(s.platform.state).toBe('granted');
-    s.jar.text += '; other=1';
+    const { text } = jar;
     vi.setSystemTime(NOW + 5000);
     expect(s.platform.state).toBe('none');
-    vi.setSystemTime(NOW + 4999); // a clock set back
+    vi.setSystemTime(NOW + 1000);
     expect(s.platform.state).toBe('none');
-    expect(s.jar.text, 'gone for later visits too').toBe('other=1');
+    expect(jar.text, "Stape's cookies are left alone").toBe(text);
+    expect(visit(jar, page, answer).platform.state, 'on a later visit').toBe('pending');
+    vi.advanceTimersByTime(STAPE_PATIENCE_MS);
+    vi.setSystemTime(NOW + 1000);
+    expect(visit(jar, page, ['', NOW, NOW + 1, undefined]).platform.state, 'a newer answer').toBe('granted');
   });
 
-  it('a yes that has ended before this visit is removed as well', () => {
-    const s = stape(ourWindow('granted'));
-    s.platform.start();
-    s.arrive();
-    s.on.ready(decided({ timestamp: NOW - 5000, ...{ expires_at: NOW / 1000 } }));
-    s.on.tcf(tc({ eventStatus: 'tcloaded' }));
-    expect([s.platform.state, s.jar.text]).toEqual(['pending', '']);
+  it.each(ENDS)('a visit that first meets a yes past its %s ends it for later ones', (...answer) => {
+    const [jar, page] = [{ text: '' }, { localStorage: memory() }];
+    vi.setSystemTime(NOW + 6000);
+    expect(visit(jar, page, answer).platform.state).not.toBe('granted');
+    vi.setSystemTime(NOW + 1000);
+    expect(visit(jar, page, answer).platform.state).toBe('pending');
   });
 
-  it('a yes that ends leaves a newer answer from another tab alone', () => {
-    const s = stape();
-    s.ask();
-    s.on.change(answeredNow());
-    s.on.tcf(tc());
-    s.jar.text = s.jar.text.replace('granted', 'partial');
-    const { text } = s.jar;
-    vi.setSystemTime(NOW + STRING_LASTS_MS);
-    expect([s.platform.state, s.jar.text]).toEqual(['none', text]);
+  it('a yes that another tab has seen end is over here too', () => {
+    const [jar, page] = [{ text: '' }, { localStorage: memory() }];
+    const s = visit(jar, page, ENDS[2]!);
+    page.localStorage.setItem(STAPE_ENDED_KEY, `${NOW} ${tc().tcString}`);
+    expect(s.platform.state).toBe('none');
   });
 
   it.each([['its date', () => vi.setSystemTime(NOW + STRING_LASTS_MS)], ['its cookie', (s: ReturnType<typeof stape>) => { s.jar.text = ''; }]])('a yes that has lost %s is not renewed by what follows', (_, end) => {

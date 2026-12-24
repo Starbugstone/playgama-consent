@@ -144,7 +144,7 @@ An ad needs all of this, on top of [what counts as a yes](#on-the-ad-host) for a
 
 A no on either side counts at once and for good. Stape doesn't tell tabs that are already open about a withdrawal, so the host keeps
 looking whether its two cookies, `euconsent-v2` and `stape_consent`, still hold the very string and decision of the yes. If either is gone, expired
-or different, the ad goes within seconds, and that yes is over. An answer seen to have expired is removed, so a clock set back doesn't revive it. If Stape's two interfaces disagree, or its scripts don't arrive within
+or different, the ad goes within seconds, and that yes is over. The host notes which answer has expired, so a clock set back doesn't revive it. If Stape's two interfaces disagree, or its scripts don't arrive within
 ten seconds, there is no ad. If one of Stape's cookies is still there after the host was cleared, `forget` fails and no new yes counts.
 That is what happens when Stape is set to keep the answer for all subdomains.
 
