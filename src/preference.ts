@@ -13,7 +13,7 @@ export interface Answer {
 export type KeyValueStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export interface PreferenceOptions {
-  /** Such as `window.localStorage`, or null when the browser blocks it: the answer then lasts for this page. */
+  /** Such as `window.localStorage`, or null when the browser blocks it: then there is no yes, and a no lasts for this page. */
   readonly storage: KeyValueStore | null;
   readonly key: string;
   /** Raise when the notice changes what players agree to: every older answer stops counting. */
@@ -30,8 +30,14 @@ interface Kept extends Answer {
 }
 
 export class StoredPreference {
-  /** An answer that could not be stored: it lasts until the page closes. */
+  /** What this page goes by when an answer could not be stored: always a no. A yes that is on record nowhere could not be
+   *  taken back in another tab, so it is not one. */
   private unstored: Kept | null = null;
+  /** The answer that ended and was cleared, should the storage not let go of it. */
+  private done: string | null = null;
+  /** This page has known of something left on the ad host, and it has not been cleared since. A storage that can no longer be
+   *  read does not undo that. */
+  private remains = false;
 
   constructor(private readonly options: PreferenceOptions) {}
 
@@ -46,23 +52,35 @@ export class StoredPreference {
   /** The id of the yes in force, or null. This is what `BreakFrame` asks for. */
   readonly yes = (): string | null => {
     const { answer } = this;
-    return answer?.choice === 'granted' ? answer.id : null;
+    if (answer?.choice !== 'granted') return null;
+    this.remains = true; // whoever gets this id may put something on the ad host
+    return answer.id;
   };
 
   /** The ad host may still hold something from an earlier yes: call `BreakFrame.forget`, then `cleared`. */
   get leftovers(): boolean {
-    return this.kept()?.leftovers === true && this.yes() === null;
+    return this.yes() === null && this.remains; // in this order: the first one looks
   }
 
   cleared(): void {
+    if (!this.leftovers) return;
     const kept = this.kept();
-    if (kept && this.leftovers) this.keep({ ...kept, leftovers: false });
+    if (kept?.choice === 'denied') this.keep({ ...kept, leftovers: false });
+    else {
+      // a yes that has ended goes with its traces, so that a tab with an older notice does not use it
+      this.done = kept?.id ?? null;
+      this.remove();
+    }
+    this.remains = false;
   }
 
-  /** False when the answer could not be stored. It still counts until the page closes. */
+  /** False when the answer could not be stored, also if the browser said nothing of it. Then it is a no, whatever the player
+   *  chose, until the page closes; and an older yes is removed if the browser allows it. */
   choose(choice: Choice): boolean {
-    const leftovers = choice === 'granted' || this.kept()?.leftovers === true;
-    return this.keep({ choice, at: this.now(), id: newId(), notice: this.options.notice, leftovers });
+    // any yes on record, also one that means nothing to this page: another tab may have used it
+    const before = this.stored();
+    this.remains ||= before?.choice === 'granted' || before?.leftovers === true;
+    return this.keep({ choice, at: this.now(), id: newId(), notice: this.options.notice, leftovers: choice === 'granted' || this.remains });
   }
 
   private now(): number {
@@ -71,30 +89,35 @@ export class StoredPreference {
 
   private keep(kept: Kept): boolean {
     const { storage, key } = this.options;
-    this.unstored = kept;
-    if (!storage) return false;
+    const text = JSON.stringify(kept);
     try {
-      storage.setItem(key, JSON.stringify(kept));
-      this.unstored = null;
-      return true;
-    } catch {
-      // full: an older yes must not come back after a refusal
-      try {
-        storage.removeItem(key);
-      } catch {
-        /* blocked: nothing can be read back either */
+      storage?.setItem(key, text);
+      if (storage?.getItem(key) === text) { // a browser may drop a write and say nothing
+        this.unstored = null;
+        return true;
       }
-      return false;
+    } catch {
+      /* full or blocked */
+    }
+    this.unstored = { ...kept, choice: 'denied' };
+    if (this.stored()?.choice !== 'denied') this.remove(); // an older yes must not come back; an older no may stay
+    return false;
+  }
+
+  private remove(): void {
+    try {
+      this.options.storage?.removeItem(this.options.key);
+    } catch {
+      /* blocked: nothing can be read back either */
     }
   }
 
   private kept(): Kept | null {
-    const { unstored } = this;
-    if (unstored?.choice === 'denied') return unstored;
+    if (this.unstored) return this.unstored;
     const stored = this.stored();
-    // an unstored yes gives way for good to anything stored since, such as a no from another tab
-    if (stored) this.unstored = null;
-    return stored ?? unstored;
+    if (!stored || stored.id === this.done) return null;
+    this.remains ||= stored.leftovers;
+    return stored;
   }
 
   private stored(): Kept | null {

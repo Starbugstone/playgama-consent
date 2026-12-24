@@ -29,13 +29,15 @@ export class PretendBreaks implements Breaks {
     const kept = this.kept(mine);
     if (kept !== 'asking') return (this.consent = kept);
     this.consent = 'asking';
-    const answer = await card('pretend-consent', words.consent, [[words.refuse, 'refused'], [words.accept, 'granted']], signal);
+    const answer = await card('pretend-consent', words.consent, [[words.refuse, 'refused'], [words.accept, 'granted']], signal, () => yes() === mine);
     if (answer === null || yes() !== mine) return (this.consent = 'none');
     this.store((storage, key) => storage.setItem(key, `${mine} ${answer}`));
-    return (this.consent = answer as Consent);
+    // as on a real host, a yes counts only once it can be read back
+    return (this.consent = answer === 'refused' || this.kept(mine) === 'granted' ? (answer as Consent) : 'none');
   }
 
   async request({ signal, when }: RequestOptions): Promise<Interstitial | null> {
+    when?.catch(() => {}); // called off before anything waits for it
     const { yes, outcome, words } = this.options;
     const mine = yes();
     if (mine === null || signal.aborted) return null;
@@ -48,18 +50,27 @@ export class PretendBreaks implements Breaks {
     } catch {
       return null;
     }
-    if (outcome === 'none' || yes() !== mine) return null;
+    const stands = (): boolean => {
+      if (yes() === mine && this.kept(mine) === 'granted') return true;
+      this.consent = 'none';
+      return false;
+    };
+    if (!stands() || outcome === 'none') return null;
     return {
       show: async () => {
-        if (!signal.aborted && yes() === mine) await card('pretend-break', words.break, [[words.close, 'closed']], signal);
+        if (!signal.aborted && stands()) await card('pretend-break', words.break, [[words.close, 'closed']], signal, stands);
       },
     };
   }
 
   async forget(): Promise<boolean> {
     this.consent = 'none';
-    this.store((storage, key) => storage.removeItem(key));
-    return true;
+    let gone = this.options.storage === null;
+    this.store((storage, key) => {
+      storage.removeItem(key);
+      gone = storage.getItem(key) === null;
+    });
+    return gone;
   }
 
   private kept(yes: string): 'granted' | 'refused' | 'asking' {
@@ -131,8 +142,9 @@ export class ScriptedBreaks implements Breaks {
   }
 }
 
-/** A native modal dialog, so it opens above a game's own dialogs. Null when closed without a choice. */
-function card(id: string, title: string, buttons: ReadonlyArray<readonly [label: string, value: string]>, signal?: AbortSignal): Promise<string | null> {
+/** A native modal dialog, so it opens above a game's own dialogs. Null when closed without a choice. Like the frame, it goes
+ *  once the yes behind it no longer stands. */
+function card(id: string, title: string, buttons: ReadonlyArray<readonly [label: string, value: string]>, signal: AbortSignal | undefined, stands: () => boolean): Promise<string | null> {
   const dialog = document.createElement('dialog');
   dialog.id = id;
   dialog.setAttribute('aria-label', title);
@@ -155,7 +167,9 @@ function card(id: string, title: string, buttons: ReadonlyArray<readonly [label:
     }
     const close = (): void => dialog.close();
     signal?.addEventListener('abort', close);
+    const watch = setInterval(() => { if (!stands()) close(); }, 500);
     dialog.addEventListener('close', () => {
+      clearInterval(watch);
       signal?.removeEventListener('abort', close);
       dialog.remove();
       resolve(chosen);
