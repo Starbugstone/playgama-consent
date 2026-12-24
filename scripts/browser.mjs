@@ -665,6 +665,45 @@ try {
     await other.inside.getByText('Fake Stape window').waitFor();
     assert.equal(source.length, 2);
   });
+  // each withdraws in a second tab while an ad is up in the first, which is never loaded again
+  const elsewhere = {
+    'reset through Stape': (frame) => frame.evaluate(() => __stapeCmp.reset()),
+    'a no given to Stape': (frame) => frame.evaluate(() => __stapeCmp.reject()),
+    'its cookies gone, with nothing of ours running there': (frame) => frame.evaluate(() => {
+      for (const name of ['stape_consent', 'euconsent-v2']) document.cookie = `${name}=; Path=/; Max-Age=0`;
+    }),
+  };
+  for (const [name, withdraw] of Object.entries(elsewhere)) {
+    stape(`Stape: ${name} in another tab takes the ad off this one without a reload`, async ({ player, tab, source }) => {
+      const t = await tab();
+      await t.press('#yes');
+      await t.ours('Accept all');
+      await t.theirs('Allow all');
+      await t.log('consent: granted');
+      await t.press('#break');
+      await t.inside.getByText('Close').waitFor();
+      const other = await player.newPage();
+      await other.goto(`${near}/game.html`);
+      const running = !name.startsWith('its cookies');
+      await other.evaluate(([url, id]) => new Promise((done) => {
+        const f = document.createElement('iframe');
+        f.onload = done;
+        f.src = `${url}#${id}`;
+        document.body.append(f);
+      }), [running ? `${nearHost}/tests/browser/only-stape.html` : `${nearHost}/nothing`, 'x']);
+      const frame = other.frames().find((f) => f.url().startsWith(nearHost));
+      if (running) await frame.waitForFunction(() => window.__stapeCmp?.reset);
+      await withdraw(frame);
+      const from = Date.now();
+      await t.log('back in the game');
+      assert.ok(Date.now() - from < 3000);
+      assert.equal(await t.page.locator('iframe').count(), 0);
+      const before = source.length;
+      await t.press('#break');
+      await t.log('no ad');
+      assert.equal(source.length, before);
+    });
+  }
   stape('Stape: set to all subdomains, a withdrawal is not said to be done, and no later yes counts', async ({ tab, source }) => {
     const t = await tab('&all');
     await t.press('#yes');

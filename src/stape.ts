@@ -31,22 +31,34 @@ interface StapeCmp {
   on?: (event: 'ready' | 'change', listener: (decision: StapeDecision) => void) => unknown;
 }
 
-/** What Stape and its consent string say together, once the player has answered. The string's own data say that GDPR applies;
- *  Stape's name for the law differs by country. `none`: not something to rely on. A no is
- *  taken from either side; a yes needs both, for everything the window offered. */
-export function stapeAnswer(said: StapeDecision, tc: TcData, vendors: readonly number[], now: number): 'granted' | 'refused' | 'none' {
+/** A string counts time in tenths of a second, so a new one may be rounded up to just ahead of the clock. */
+const STRING_STEP_MS = 100;
+
+/** The player's own decision, as Stape tells it. Anything less than everything offered is a no. `none`: not something to rely
+ *  on, such as a starting position or a window closed without an answer. */
+export function decisionIn(said: StapeDecision, now: number): 'granted' | 'refused' | 'none' {
   if (said.source === 'gpc') return 'refused';
-  if (said.source !== 'user') return 'none'; // a starting position, or a window closed without an answer
+  if (said.source !== 'user') return 'none';
   if (said.decision === 'denied' || said.decision === 'partial' || said.tcfNarrowed !== undefined) return 'refused';
   if (said.decision !== 'granted' || said.tcf !== true || said.model !== 'blocking-consent') return 'none';
-  if (typeof said.timestamp !== 'number' || !(said.timestamp <= now && now - said.timestamp < STRING_LASTS_MS)) return 'none';
-  const answer = answerIn(tc, now);
-  if (answer !== 'granted') return answer;
+  const { timestamp } = said;
+  return typeof timestamp === 'number' && timestamp <= now && now - timestamp < STRING_LASTS_MS ? 'granted' : 'none';
+}
+
+/** What Stape's consent string and the data beside it say. */
+export function stringIn(tc: TcData, vendors: readonly number[], now: number): 'granted' | 'refused' | 'none' {
+  const answer = answerIn(tc, now + STRING_STEP_MS);
+  if (answer === 'none') return answer;
   const string = readTcString(tc.tcString)!;
   if (tc.cmpId !== STAPE_CMP_ID || string.cmpId !== STAPE_CMP_ID || string.purposeOneLeftOut || !string.standardTexts) return 'none';
   // TCF 2.3: a string must say which vendors the player was shown
   if (!string.disclosed || vendors.some((id) => !string.disclosed!(id) || PURPOSES.some((p) => string.forbidden(p, id)))) return 'none';
-  return vendors.every((id) => string.vendor(id) && tc.vendor?.consents?.[id] === true) ? 'granted' : 'refused';
+  return answer === 'granted' && vendors.every((id) => string.vendor(id) && tc.vendor?.consents?.[id] === true) ? 'granted' : 'refused';
+}
+
+/** Stape still holds this very string: it has not expired, been withdrawn or been replaced, here or in another tab. */
+function kept(tc: TcData): boolean {
+  return document.cookie.split(/; */).includes(`euconsent-v2=${tc.tcString}`);
 }
 
 export interface StapePlatformOptions {
@@ -64,15 +76,17 @@ export class StapePlatform implements ConsentPlatform {
   readonly signal = 'tcf';
   readonly cookies = STAPE_COOKIES;
   onChange: () => void = () => {};
-  private loaded = false;
   /** Stape's part of the answer. */
   private said: Consent = 'pending';
   private until = 0;
   private decision: StapeDecision | null = null;
   private tc: TcData | null = null;
-  /** When Stape's window came up on this page. */
-  private shown = Infinity;
-  private wait: ReturnType<typeof setTimeout> | undefined;
+  /** When Stape's window last came up on this page. */
+  private shown: number | null = null;
+  /** `pending` ends here. */
+  private deadline = 0;
+  private watch: ReturnType<typeof setInterval> | undefined;
+  private hears = { stape: false, tcf: false };
 
   constructor(private readonly options: StapePlatformOptions) {
     const { vendors, playgama } = options;
@@ -83,83 +97,87 @@ export class StapePlatform implements ConsentPlatform {
   get state(): Consent {
     const first = this.options.playgama.state;
     if (first !== 'granted') return first;
-    return this.said === 'granted' && this.now() >= this.until ? 'none' : this.said;
+    return this.said === 'granted' && (this.now() >= this.until || !kept(this.tc!)) ? 'none' : this.said;
   }
 
   /** A yes needs both answers from this page; a no is one, whichever window it was given in. */
   get answered(): boolean {
     const { playgama } = this.options;
-    const here = typeof this.decision?.timestamp === 'number' && this.decision.source === 'user' && this.decision.timestamp >= this.shown;
     if (playgama.state !== 'granted') return playgama.answered;
-    return here && (this.said === 'refused' || (playgama.answered && this.tc?.eventStatus === 'useractioncomplete'));
+    if (this.shown === null || this.decision?.source !== 'user') return false;
+    return this.said === 'refused' || (playgama.answered && this.tc?.eventStatus === 'useractioncomplete');
   }
 
   start(): void {
     const { playgama } = this.options;
     playgama.onChange = () => {
       this.onChange();
-      if (playgama.state !== 'granted' || this.loaded) return;
-      this.loaded = true;
-      this.load();
+      if (playgama.state !== 'granted' || this.watch !== undefined) return;
+      this.deadline = this.now() + STAPE_PATIENCE_MS;
+      this.watch = setInterval(() => this.look(), LOOK_MS);
+      try {
+        this.options.snippet();
+      } catch {
+        this.become('none');
+      }
+      this.look();
     };
     playgama.start();
   }
 
-  private load(): void {
-    this.hurry();
+  /** Stape's scripts load asynchronously, and it documents looking for them like this. */
+  private look(): void {
+    if (this.over()) return;
     try {
-      this.options.snippet();
+      this.listen();
     } catch {
       return this.become('none');
     }
-    this.find('__stapeCmp', (cmp: StapeCmp) => typeof cmp?.on === 'function', (cmp) => {
-      for (const event of ['ready', 'change'] as const) {
-        cmp.on!(event, (decision) => {
-          this.decision = decision;
-          this.weigh();
-        });
-      }
-    });
-    this.find('__tcfapi', (api: TcfApi) => typeof api === 'function', (api) => {
+    if (this.said !== 'pending') return;
+    if (this.now() >= this.deadline) this.become('none');
+    else this.weigh();
+  }
+
+  private listen(): void {
+    const { __stapeCmp: cmp, __tcfapi: api } = window as { __stapeCmp?: StapeCmp; __tcfapi?: TcfApi };
+    if (!this.hears.stape && typeof cmp?.on === 'function') {
+      this.hears.stape = true;
+      const hear = (decision: StapeDecision): void => {
+        this.decision = decision;
+        this.weigh();
+      };
+      cmp.on('ready', hear);
+      cmp.on('change', hear);
+    }
+    if (!this.hears.tcf && typeof api === 'function') {
+      this.hears.tcf = true;
       api('addEventListener', 2, (tc, success) => {
-        this.tc = success === true ? tc : null;
-        if (tc?.eventStatus === 'cmpuishown') this.shown = Math.min(this.shown, this.now());
-        if (this.tc) this.weigh();
-        else this.become('none');
+        if (success !== true || !tc) return this.become('none');
+        this.tc = tc;
+        if (tc.eventStatus === 'cmpuishown') this.shown = this.now();
+        this.weigh();
       });
-    });
+    }
   }
 
-  /** Both scripts load asynchronously, and Stape documents looking for them like this. */
-  private find<T>(name: string, there: (found: T) => boolean, use: (found: T) => void): void {
-    const look = (): void => {
-      if (this.over()) return clearInterval(watch);
-      const found = (window as unknown as Record<string, T>)[name]!;
-      if (!there(found)) return;
-      clearInterval(watch);
-      try {
-        use(found);
-      } catch {
-        this.become('none');
-      }
-    };
-    const watch = setInterval(look, LOOK_MS);
-    look();
-  }
-
+  /** A no from either side counts at once. A yes waits for both, and for the cookie that keeps it. */
   private weigh(): void {
-    if (this.over()) return;
     const { decision, tc } = this;
-    if (decision && (decision.source === 'gpc' || (decision.source === 'user' && decision.decision === 'denied'))) return this.become('refused');
-    if (this.said === 'granted' && decision?.source !== 'user') return this.become('refused'); // `reset()`: a withdrawal
-    if (tc?.cmpStatus === 'error') return this.become('none');
+    const now = this.now();
+    const wasGranted = this.said === 'granted';
+    const said = decision ? decisionIn(decision, now) : 'none';
+    const string = tc?.eventStatus === 'tcloaded' || tc?.eventStatus === 'useractioncomplete' ? stringIn(tc, this.options.vendors, now) : null;
+    if (said === 'refused' || (string === 'refused' && tc!.eventStatus === 'useractioncomplete')) return this.become('refused');
+    if (wasGranted && decision?.source !== 'user') return this.become('refused'); // `reset()`: a withdrawal
+    if (tc?.cmpStatus === 'error' || (wasGranted && tc?.eventStatus === 'cmpuishown')) return this.become('none');
     if (!decision || !tc) return;
-    if (tc.eventStatus === 'cmpuishown' && decision.source === 'implied') return this.become('asking');
-    const settled = tc.eventStatus === 'tcloaded' || tc.eventStatus === 'useractioncomplete';
+    // a decision from before the window came up is not the answer to it
+    const answer = decision.source === 'user' && !(this.shown !== null && Number(decision.timestamp) < this.shown) ? said : null;
+    if (tc.eventStatus === 'cmpuishown' && answer === null) return this.become('asking');
     // one interface may speak before the other: until they agree nothing is granted, and not for long
-    if (!settled || decision.source !== 'user') return this.become('pending');
-    this.until = Math.min(readTcString(tc.tcString)?.updated ?? 0, Number(decision.timestamp)) + STRING_LASTS_MS;
-    this.become(stapeAnswer(decision, tc, this.options.vendors, this.now()));
+    if (!string || !answer || (string === 'granted' && answer === 'granted' && !kept(tc))) return this.become('pending');
+    if (answer === 'granted') this.until = Math.min(readTcString(tc.tcString)?.updated ?? 0, Number(decision.timestamp)) + STRING_LASTS_MS;
+    this.become(answer === 'granted' ? string : answer);
   }
 
   /** For good: nothing that Stape says later brings an ended answer back. */
@@ -167,18 +185,11 @@ export class StapePlatform implements ConsentPlatform {
     return this.said === 'refused' || this.said === 'none';
   }
 
-  private hurry(): void {
-    this.wait ??= setTimeout(() => this.become('none'), STAPE_PATIENCE_MS);
-  }
-
   private become(state: Consent): void {
-    if (this.over()) return;
+    if (this.over() || (state === 'pending' && this.said === 'pending')) return;
     this.said = state;
-    if (state === 'pending') this.hurry();
-    else {
-      clearTimeout(this.wait);
-      this.wait = undefined;
-    }
+    this.deadline = this.now() + STAPE_PATIENCE_MS;
+    if (this.over()) clearInterval(this.watch);
     this.onChange();
   }
 

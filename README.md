@@ -139,7 +139,8 @@ An ad needs all of this, on top of [what counts as a yes](#on-the-ad-host) for a
 - 506 in the string and in the data, purpose 1 asked, and the list of vendors shown that TCF 2.3 requires;
 - each company in `vendors` shown, allowed by the publisher, and accepted by the player.
 
-A no on either side counts at once and for good. If Stape's two interfaces disagree, or its scripts don't arrive within
+A no on either side counts at once and for good. Stape doesn't tell tabs that are already open about a withdrawal, so the host also looks every
+second whether Stape's `euconsent-v2` cookie still holds the very string of the yes. If it is gone, expired or different, the ad goes. If Stape's two interfaces disagree, or its scripts don't arrive within
 ten seconds, there is no ad. If one of Stape's cookies is still there after the host was cleared, `forget` fails and no new yes counts.
 That is what happens when Stape is set to keep the answer for all subdomains.
 

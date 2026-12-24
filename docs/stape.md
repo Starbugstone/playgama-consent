@@ -56,9 +56,11 @@ blockers. Whoever runs the site has to decide whether that is acceptable. A play
 The package never tries again or another way. If the platform turns out to work
 only through a subdomain of your own, which hides who it is, decide again.
 
-**Quota.** Each load of the platform is one request. The package loads it on the ad host only, after a yes about Playgama: once
-for the question and once for each break that asks for an ad. With 10,000 requests a month for all games together, that is at most some
-300 a day. Above it, expect no ads.
+**Quota.** Each load of the platform is at least one request. The package loads it on the ad host only, after a yes about Playgama: once
+for the question and once for each break that asks for an ad. With 10,000 requests a month for all games together, that is at most
+about 300 a day. **Above the limit, Stape switches the container off, and it stays off the next month too**, until someone pays. Leave
+automatic upgrades off. The game then goes on without ads: no window, no error, nothing to press. So watch the count, and don't open this
+to all players on the free plan.
 
 **Several games.** The free plan has one platform per container. Check in the dashboard whether that one may serve all your ad
 hosts, with separate answers.
@@ -112,20 +114,29 @@ What counts as a yes from Stape is in the [README](../README.md#with-stape).
 Build the ad page with a source that does nothing (`accepts: ['tcf']`, `prepare() {}`, `request: (on) => on.none()`), so that Playgama
 can't be contacted. Open the game with the browser's developer tools on the Network tab.
 
-1. Say yes in the game, then accept both windows. In the frame's console, `__tcfapi('getTCData', 2, console.log)` shows
-   `cmpId: 506`, `gdprApplies: true`, `isServiceSpecific: true`, and a `tcString` in at least two parts, separated by a dot. `__stapeCmp.state()`
-   shows `source: "user"`, `tcf: true`, `model: "blocking-consent"`. **If `__tcfapi` doesn't exist, stop**: Stape's documentation never
-   mentions it by name, and no ad is possible without it.
-2. `confirm` ended in `granted`.
-3. In the cookie list, `stape_consent` and `euconsent-v2` carry the ad host's full name, without a dot in front. No other cookie has
-   appeared, on any domain.
+1. Turn on "Preserve log" in the console: the frame closes as soon as the last answer is in. Say yes in the game and accept the window
+   about Playgama. When Stape's window is up, **before you answer it**, choose the frame in the console's list and enter:
+
+   ```js
+   __tcfapi('addEventListener', 2, (d) => console.log('tcf', JSON.stringify(d)));
+   __stapeCmp.on('change', (d) => console.log('stape', JSON.stringify(d), document.cookie));
+   ```
+
+   **If `__tcfapi` doesn't exist, stop**: Stape's documentation never mentions it by name, and no ad is possible without it.
+2. Accept Stape's window. The last `tcf` line has `cmpId: 506`, `gdprApplies: true`, `isServiceSpecific: true`, `eventStatus: "useractioncomplete"`
+   and a `tcString` of at least two parts with a dot between them. The `stape` line has `source: "user"`, `decision: "granted"`, `tcf: true`,
+   `model: "blocking-consent"` and no `tcfNarrowed`. `confirm` ends in `granted`. If not, keep these lines: they show why.
+3. In the cookie list, `stape_consent` and `euconsent-v2` have the ad host's full name as their domain without a dot in front, path `/`,
+   `Secure` and `SameSite=Lax`, and `euconsent-v2` holds exactly the `tcString`. No other cookie has appeared, on any domain.
 4. The Network tab shows the game, the ad host and Stape. **Anything else, stop.**
 5. Say no in the game. Both cookies are gone, and a new yes asks both questions again.
 6. Do it again and refuse in the first window: nothing from Stape in the Network tab.
 7. Do it again and refuse in Stape's window, then with one purpose off, then with one vendor off: each time a no in the game.
 8. Block Stape's address in the Network tab: no ad, and no second try.
 9. With a VPN outside the EU, and with Global Privacy Control on: the question is asked in full, or there is no ad.
-10. Say yes, open the game in a second tab, and say no there: the first tab gives no ad either.
+10. Withdraw in another tab, without loading the first one again. Use a source that shows a plain box as its ad. With the box up in the first
+    tab, once say no in the game in a second tab, and once enter `__stapeCmp.reset()` in the console of a second tab's
+    ad host frame. Each time the box goes within seconds. Stape itself doesn't tell tabs that are already open, so the package compares its cookie every second.
 
 Do all of this for one game, and steps 1, 3 and 5 for the others: their hosts share one configuration, which may not cover them all.
 

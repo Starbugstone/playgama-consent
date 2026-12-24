@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { serveFrame, type AdSource } from '../src/host';
 import type { ConsentPlatform } from '../src/platform';
 import type { Consent } from '../src/protocol';
-import { STAPE_COOKIES, STAPE_PATIENCE_MS, StapePlatform, stapeAnswer, type StapeDecision, type StapePlatformOptions } from '../src/stape';
+import { STAPE_COOKIES, STAPE_PATIENCE_MS, StapePlatform, decisionIn, stringIn, type StapeDecision, type StapePlatformOptions } from '../src/stape';
 import { STRING_LASTS_MS, type TcData } from '../src/tcf';
 import { NOW, bin, core, shown, vendorBits } from './tc';
 import { hostPage, settle } from './world';
@@ -26,7 +26,7 @@ function tc(more: TcData = {}, { cmp = 506, consents = [7, 9], seen = [7, 9, 11]
 }
 
 describe('what Stape and its string say together', () => {
-  const answer = (d = decided(), t = tc(), vendors = [7, 9]): string => stapeAnswer(d, t, vendors, NOW);
+  const answer = (d = decided(), t = tc(), vendors = [7, 9]): string => (decisionIn(d, NOW) === 'granted' ? stringIn(t, vendors, NOW) : decisionIn(d, NOW));
 
   it('is a yes when every part agrees', () => {
     expect(answer()).toBe('granted');
@@ -69,6 +69,8 @@ describe('what Stape and its string say together', () => {
     ['no vendor data', { ...tc(), vendor: {} }, 'refused'],
     ['a purpose refused', tc({}, { purposes: [1, 2] }), 'refused'],
     ['GDPR said not to apply', tc({ gdprApplies: false }), 'none'],
+    ['a date rounded up to the next tenth of a second', tc({}, { updated: NOW + 100 }), 'granted'],
+    ['a date to come', tc({}, { updated: NOW + 200 }), 'none'],
   ])('with %s', (_, data, meant) => expect(answer(undefined, data)).toBe(meant));
 });
 
@@ -85,8 +87,9 @@ describe('the two windows', () => {
   type Hear = { ready: (d: StapeDecision) => void; change: (d: StapeDecision) => void; tcf: (t: TcData | null, ok?: boolean) => void };
 
   /** `arrive` puts Stape's two interfaces on the page, as its scripts do some time after the snippet has run. */
-  function stape(playgama = ourWindow(), options: Partial<StapePlatformOptions> = {}, page: Record<string, unknown> = {}) {
+  function stape(playgama = ourWindow(), options: Partial<StapePlatformOptions> = {}, jar = { text: '' }, page: Record<string, unknown> = {}) {
     if (!('window' in globalThis)) vi.stubGlobal('window', page);
+    vi.stubGlobal('document', { ...globalThis.document, get cookie() { return jar.text; }, set cookie(_: string) {} });
     const on: Partial<Hear> = {};
     const snippet = vi.fn();
     const platform = new StapePlatform({ snippet, vendors: [7, 9], playgama, ...options });
@@ -95,7 +98,10 @@ describe('the two windows', () => {
     const arrive = (): void => {
       Object.assign(window, {
         __stapeCmp: { on: (event: 'ready' | 'change', fn: Hear['ready']) => { on[event] = fn; } },
-        __tcfapi: (command: string, version: number, fn: Hear['tcf']) => { if (command === 'addEventListener' && version === 2) on.tcf = (t, ok = true) => fn(t, ok); },
+        __tcfapi: (command: string, version: number, fn: Hear['tcf']) => { if (command === 'addEventListener' && version === 2) on.tcf = (t, ok = true) => {
+          if (t?.eventStatus !== 'cmpuishown') jar.text = `other=1; euconsent-v2=${t?.tcString}`; // as Stape keeps it
+          fn(t, ok);
+        }; },
       });
       vi.advanceTimersByTime(100);
     };
@@ -109,7 +115,7 @@ describe('the two windows', () => {
       on.tcf!(tc({ eventStatus: 'cmpuishown' }));
       vi.advanceTimersByTime(3000);
     };
-    return { platform, playgama, snippet, states, on: on as Hear, arrive, ask };
+    return { platform, playgama, snippet, states, jar, on: on as Hear, arrive, ask };
   }
   const answeredNow = (more: StapeDecision = {}): StapeDecision => decided({ timestamp: Date.now(), ...more });
 
@@ -171,15 +177,65 @@ describe('the two windows', () => {
     expect([s.platform.state, s.platform.answered]).toEqual(['granted', false]);
   });
 
-  it.each<[string, (s: ReturnType<typeof stape>) => void]>([
-    ['the answer to Stape is older than its window', (s) => s.on.change(answeredNow({ timestamp: NOW - 1000 }))],
-    ['only the answer about Playgama is remembered', (s) => { s.playgama.answered = false; s.on.change(answeredNow()); }],
-  ])('a yes is not a new one when %s', (_, change) => {
+  it('a yes is not a new one when the answer about Playgama is only remembered', () => {
     const s = stape();
     s.ask();
-    change(s);
+    s.playgama.answered = false;
+    s.on.change(answeredNow());
     s.on.tcf(tc());
     expect([s.platform.state, s.platform.answered]).toEqual(['granted', false]);
+  });
+
+  it('a yes from before Stape opened its window is not the answer to it', () => {
+    const s = stape(ourWindow('granted'));
+    s.platform.start();
+    s.arrive();
+    s.on.ready(decided({ timestamp: NOW - 1000 }));
+    s.on.tcf(tc({ eventStatus: 'cmpuishown' }));
+    expect(s.platform.state).toBe('asking');
+    s.on.tcf(tc());
+    expect(s.platform.state).toBe('pending');
+    s.on.change(answeredNow({ decision: 'partial' }));
+    expect(s.platform.state).toBe('refused');
+  });
+
+  it.each<[string, (s: ReturnType<typeof stape>) => void]>([
+    ['everything refused', (s) => s.on.change(answeredNow({ decision: 'denied' }))],
+    ['a part refused', (s) => s.on.change(answeredNow({ decision: 'partial' }))],
+    ['a vendor or purpose turned off', (s) => s.on.change(answeredNow({ tcfNarrowed: true }))],
+    ['a vendor refused in the string', (s) => s.on.tcf(tc({}, { consents: [7] }))],
+    ['a purpose refused in the string', (s) => s.on.tcf(tc({}, { purposes: [1, 2] }))],
+  ])('a first no is final, whatever follows: %s', (_, no) => {
+    const s = stape();
+    s.ask();
+    no(s);
+    expect(s.platform.state).toBe('refused');
+    s.on.change(answeredNow());
+    s.on.tcf(tc());
+    expect(s.platform.state).toBe('refused');
+  });
+
+  it('a yes waits for the cookie that keeps it', () => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow());
+    let text = '';
+    Object.defineProperty(s.jar, 'text', { get: () => text, set: () => {} });
+    s.on.tcf(tc());
+    expect(s.platform.state).toBe('pending');
+    text = `euconsent-v2=${tc().tcString}`;
+    vi.advanceTimersByTime(100);
+    expect(s.platform.state).toBe('granted');
+  });
+
+  it.each(['', 'euconsent-v2=another', 'stape_consent=1'])('a yes ends without a word from Stape when another tab leaves "%s"', (text) => {
+    const s = stape();
+    s.ask();
+    s.on.change(answeredNow());
+    s.on.tcf(tc());
+    expect(s.platform.state).toBe('granted');
+    s.jar.text = text;
+    expect(s.platform.state).toBe('none');
   });
 
   it('a yes that no window asked for here is not a new one', () => {
@@ -197,6 +253,7 @@ describe('the two windows', () => {
     ['the standard interface is missing', (s) => { s.arrive(); delete (window as never as { __tcfapi?: unknown }).__tcfapi; s.on.ready(first); }],
     ['no decision comes', (s) => { s.arrive(); s.on.tcf(tc({ eventStatus: 'cmpuishown' })); }],
     ['the string comes without the player having answered', (s) => { s.arrive(); s.on.ready(first); s.on.tcf(tc()); }],
+    ['the cookie is never written', (s) => { s.arrive(); s.on.ready(decided({ timestamp: NOW })); Object.defineProperty(s.jar, 'text', { get: () => '', set: () => {} }); s.on.tcf(tc()); }],
     ['the string never follows the decision', (s) => { s.arrive(); s.on.ready(first); s.on.tcf(tc({ eventStatus: 'cmpuishown' })); s.on.change(answeredNow()); }],
   ])('gives up after a while when %s', (_, happen) => {
     const s = stape();
@@ -228,12 +285,12 @@ describe('the two windows', () => {
     ['the player turns a part off', (s) => s.on.change(answeredNow({ decision: 'partial' })), 'refused'],
     ['Stape is reset', (s) => s.on.ready(first), 'refused'],
     ['the string loses a vendor', (s) => s.on.tcf(tc({}, { consents: [9] })), 'refused'],
-    ['Stape opens its window again', (s) => s.on.tcf(tc({ eventStatus: 'cmpuishown' })), 'pending'],
+    ['Stape opens its window again', (s) => s.on.tcf(tc({ eventStatus: 'cmpuishown' })), 'none'],
     ['Stape breaks', (s) => s.on.tcf(tc({ cmpStatus: 'error' })), 'none'],
     ['Stape reports a failure', (s) => s.on.tcf(null, false), 'none'],
     ['the answer about Playgama goes', (s) => s.playgama.say('none'), 'none'],
     ['the player refuses Playgama', (s) => s.playgama.say('refused'), 'refused'],
-    ['either answer grows too old', () => vi.advanceTimersByTime(STRING_LASTS_MS), 'none'],
+    ['either answer grows too old', () => vi.setSystemTime(Date.now() + STRING_LASTS_MS), 'none'],
   ])('a yes ends when %s', (_, happen, state) => {
     const s = stape();
     s.ask();
@@ -256,8 +313,9 @@ describe('the two windows', () => {
   describe('on the ad host', () => {
     const source = () => ({ accepts: ['tcf'] as const, prepare: vi.fn<AdSource['prepare']>(), request: vi.fn<AdSource['request']>() });
 
-    function serve(page = hostPage()) {
-      const s = stape();
+    function serve(jar = { text: '' }, databases?: Map<string, 'free' | 'blocked'>) {
+      const page = hostPage(undefined, databases, jar);
+      const s = stape(undefined, undefined, jar);
       const ads = source();
       serveFrame({ gameOrigin: 'https://game.example', eligible: () => true, platform: s.platform, source: ads });
       return { ...s, page, ads };
@@ -290,8 +348,8 @@ describe('the two windows', () => {
       expect(h.ads.prepare).not.toHaveBeenCalled();
 
       // the next visit: both answers are remembered, for the same yes
-      const page = hostPage(h.page.local);
-      const again = stape(ourWindow('granted'));
+      const page = hostPage(h.page.local, undefined, h.jar);
+      const again = stape(ourWindow('granted'), undefined, h.jar);
       const ads = source();
       serveFrame({ gameOrigin: 'https://game.example', eligible: () => true, platform: again.platform, source: ads });
       page.hear({ type: 'prepare', yes: 'a' });
@@ -308,17 +366,27 @@ describe('the two windows', () => {
     });
 
     it.each(STAPE_COOKIES)('is not cleared, and asks nothing, while %s comes from the parent domain', async (name) => {
-      const page = hostPage(undefined, undefined, `other=1; ${name}=1`);
-      const h = serve(page);
+      const h = serve({ text: `other=1; ${name}=1` });
+      const { page } = h;
       page.hear({ type: 'confirm', yes: 'a' });
       await settle();
       expect(h.playgama.start).not.toHaveBeenCalled();
       expect(page.said.at(-1)).toMatchObject({ type: 'none' });
     });
 
+    it('says so too when another tab writes it back while the rest is being cleared', async () => {
+      const databases = new Map<string, 'free' | 'blocked'>([['ads', 'free']]);
+      const jar = { text: '' };
+      const { page } = serve(jar, databases);
+      page.hear({ type: 'forget' });
+      jar.text = 'stape_consent=1';
+      await settle();
+      expect(databases.size).toBe(0);
+      expect(page.said.at(-1)).toMatchObject({ type: 'none' });
+    });
+
     it('says that forgetting failed when Stape\'s answer is still there', async () => {
-      const page = hostPage(undefined, undefined, 'euconsent-v2=1');
-      serve(page);
+      const { page } = serve({ text: 'euconsent-v2=1' });
       page.hear({ type: 'forget' });
       await settle();
       expect(page.said.at(-1)).toMatchObject({ type: 'none' });

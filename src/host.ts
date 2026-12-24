@@ -229,14 +229,14 @@ async function wipe(own: readonly string[] = []): Promise<boolean> {
       // a frame may only write such cookies, and partitioned ones are kept apart
       for (const jar of ['', '; Partitioned']) document.cookie = `${name}=; Max-Age=0; Path=/; Secure; SameSite=None${jar}`;
     }
-    if (document.cookie.split(';').some((pair) => own.includes(pair.split('=')[0]!.trim()))) return false;
     const names = (await window.indexedDB.databases()).flatMap(({ name }) => name ?? []);
     const removed = await Promise.all(names.map((name) => new Promise<boolean>((resolve) => {
       const removal = window.indexedDB.deleteDatabase(name);
       removal.onsuccess = () => resolve(true);
       removal.onerror = removal.onblocked = () => resolve(false); // another tab still has it open
     })));
-    return removed.every(Boolean);
+    // last, as another tab may have written meanwhile
+    return removed.every(Boolean) && !document.cookie.split(';').some((pair) => own.includes(pair.split('=')[0]!.trim()));
   } catch {
     return false;
   }

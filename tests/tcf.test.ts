@@ -107,11 +107,6 @@ describe('what the platform says', () => {
     expect(answerIn(data, NOW)).toBe('none');
   });
 
-  it('a string may be rounded up to the next tenth of a second, and no further', () => {
-    expect(answerIn(said({}, { updated: NOW + 100 }), NOW + 1)).toBe('granted');
-    expect(answerIn(said({}, { updated: NOW + 100 }), NOW)).toBe('none');
-  });
-
   it('truthy is not true', () => {
     expect(answerIn(said({ purpose: { consents: { 1: 1, 2: 'yes', 7: true } } }), NOW)).toBe('refused');
   });

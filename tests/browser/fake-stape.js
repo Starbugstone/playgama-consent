@@ -28,8 +28,23 @@
   const say = (event, next) => { decision = next; for (const fn of listeners[event]) fn(next); };
   const made = (source, state, more) => ({ categories: { necessary: true, marketing: state === 'granted' }, source, regulation: 'gdpr', model: 'blocking-consent', tcf: true, postureEpoch: 1, decision: state, timestamp: Date.now(), gpcAtDecision: false, ...more });
 
+  const answer = (choice, state, more) => {
+    const next = made('user', state, more);
+    keep('stape_consent', JSON.stringify({ decision: next, choice }));
+    keep('euconsent-v2', string(choice));
+    say('change', next);
+    tell('useractioncomplete', choice);
+  };
+
   setTimeout(() => {
     if (!asked.has('silent')) window.__tcfapi = (command, _, fn) => { if (command === 'addEventListener') { heard.push(fn); fn(data, true); } };
+    // like the real one, neither of these tells the tabs that are already open
+    cmp.reset = () => {
+      for (const name of ['stape_consent', 'euconsent-v2']) document.cookie = `${name}=; Path=/; Max-Age=0${scope}`;
+      say('ready', made('implied', 'denied'));
+      say('change', made('implied', 'denied'));
+    };
+    cmp.reject = () => answer({ purposes: [], vendors: [] }, 'denied');
     const old = kept('stape_consent') && JSON.parse(kept('stape_consent'));
     if (old) {
       say('ready', old.decision);
@@ -44,11 +59,7 @@
       b.textContent = label;
       b.onclick = () => {
         banner.remove();
-        const next = made('user', state, more);
-        keep('stape_consent', JSON.stringify({ decision: next, choice }));
-        keep('euconsent-v2', string(choice));
-        say('change', next);
-        tell('useractioncomplete', choice);
+        answer(choice, state, more);
       };
       banner.append(b);
     };
