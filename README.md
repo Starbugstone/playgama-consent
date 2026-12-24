@@ -50,9 +50,9 @@ const breaks = new BreakFrame({
 ```
 
 1. **The player answers your question.** Call `preference.choose('granted')` or `choose('denied')`. `false` means
-   that the browser didn't keep the answer. It then counts until the page closes, and the package tries to remove an older
-   yes.
-2. **After a yes**, `await breaks.confirm()`. The platform's window opens in the frame if it has to ask. When it returns
+   that the browser didn't keep the answer. Then it is a no until the page closes, whatever the player chose: a yes that is on
+   record nowhere couldn't be taken back in another tab. The package also tries to remove an older yes.
+2. **After a yes that was kept**, `await breaks.confirm()`. The platform's window opens in the frame if it has to ask. When it returns
    `'refused'`, record that as a no in your game too.
 3. **At a break**, `const ad = await breaks.request({ signal })`, then `await ad?.show()`. `null` means no ad, whatever the
    reason. Abort the signal when the player moves on. If `breaks.consent` is `'asking'` afterwards, the platform needs to ask

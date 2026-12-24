@@ -64,15 +64,13 @@ describe('the preference', () => {
     expect(make(s).yes()).toBeNull();
   });
 
-  it('a yes that cannot be stored gives way to a no stored later in another tab', () => {
+  it('a yes that cannot be stored is a no for this page, and contacts nobody', () => {
     const s = memory();
     const full = make({ ...s, setItem: () => { throw new Error('full'); } });
     expect(full.choose('granted')).toBe(false);
-    expect(full.yes()).not.toBeNull();
-    make(s).choose('denied');
-    expect(full.answer?.choice).toBe('denied');
-    s.data.clear(); // another tab's next no could not be stored either
-    expect(full.yes()).toBeNull();
+    expect([full.yes(), full.answer?.choice, full.leftovers]).toEqual([null, 'denied', false]);
+    expect(make(null).choose('granted')).toBe(false);
+    expect(make(s).answer, 'asked again on the next visit').toBeNull();
   });
 
   it('blocked storage never throws', () => {
@@ -80,7 +78,7 @@ describe('the preference', () => {
     const p = make({ getItem: blocked, setItem: blocked, removeItem: blocked });
     expect(p.answer).toBeNull();
     expect(p.choose('granted')).toBe(false);
-    expect(p.yes()).not.toBeNull();
+    expect(p.yes()).toBeNull();
   });
 
   it('knows when the ad host still has something to clear', () => {
@@ -147,7 +145,8 @@ describe('storage that fails', () => {
     const { s, p, before } = agreed();
     s.fault = 'dropping';
     expect(p.choose('granted')).toBe(false);
-    expect(p.yes()).not.toBe(before);
+    expect(before).not.toBeNull();
+    expect(p.yes()).toBeNull();
     expect(make(s).yes()).toBeNull();
   });
 
@@ -178,23 +177,55 @@ describe('storage that fails', () => {
     expect(stranger.leftovers).toBe(false);
   });
 
-  it('a new yes on the same page never takes the id of the one refused before, however stuck the storage', () => {
+  it('a yes refused on this page does not come back on it, however stuck the storage, until a new one is kept', () => {
     for (const blockedMeanwhile of [false, true]) {
-      let now = 1e12;
       const s = new FakeStorage();
-      const p = make(s, { now: () => now });
+      const p = make(s);
       p.choose('granted');
       const before = p.yes();
-      now += 1000;
       const { getItem } = s;
       s.setItem = s.removeItem = () => { throw new Error('read-only'); };
       if (blockedMeanwhile) s.getItem = () => { throw new Error('blocked'); };
       p.choose('denied');
       s.getItem = getItem;
-      now += 1000;
       expect(p.choose('granted')).toBe(false);
+      expect([p.yes(), p.leftovers]).toEqual([null, true]);
+      Reflect.deleteProperty(s, 'setItem');
+      Reflect.deleteProperty(s, 'removeItem');
+      expect(p.choose('granted')).toBe(true);
       expect(p.yes()).not.toBeNull();
       expect(p.yes()).not.toBe(before);
+    }
+  });
+
+  it('every yes handed out can be taken back in another tab, a full storage included', () => {
+    for (const fault of ['full', 'dropping', 'blocked', 'stuck', null] as const) {
+      const s = new FakeStorage();
+      s.setItem('other', 'x');
+      const [here, there] = [make(s), make(s)];
+      s.fault = fault;
+      here.choose('granted');
+      const used = here.yes();
+      there.choose('denied');
+      expect(here.yes()).toBeNull();
+      if (used) expect(there.leftovers).toBe(true);
+    }
+  });
+
+  it('a yes that was cleared stays over on this page, even when the clock comes back to it', () => {
+    let now = 2e12;
+    for (const fault of [null, 'stuck'] as const) {
+      const s = new FakeStorage();
+      const p = make(s, { now: () => now });
+      now = 2e12;
+      p.choose('granted');
+      now = 1e12;
+      expect(p.leftovers).toBe(true);
+      s.fault = fault;
+      p.cleared();
+      expect(p.leftovers).toBe(false);
+      now = 2e12;
+      expect([p.yes(), p.leftovers]).toEqual([null, false]);
     }
   });
 
@@ -256,24 +287,6 @@ describe('storage that fails', () => {
     const s = new FakeStorage();
     for (let i = 0; i < 3; i++) make(s).choose('denied');
     expect(make(s).leftovers).toBe(false);
-  });
-
-  it('a page-only yes gives way to a newer answer of another tab', () => {
-    let now = 1e12;
-    const s = new FakeStorage();
-    const p = make(s, { now: () => now });
-    s.fault = 'dropping';
-    p.choose('granted');
-    const own = p.yes();
-    s.fault = null;
-    now += 1;
-    const other = make(s, { now: () => now });
-    other.choose('granted');
-    expect(own).not.toBeNull();
-    expect(p.yes()).toBe(other.yes());
-    other.choose('denied');
-    expect(p.yes()).toBeNull();
-    expect(p.leftovers).toBe(true);
   });
 
   it.each(['full', 'dropping'] as const)('a second refusal that is not kept leaves the first one in place: %s', (fault) => {
