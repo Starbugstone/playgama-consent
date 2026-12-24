@@ -63,6 +63,15 @@ describe('the preference', () => {
     expect(make(s).yes()).toBeNull();
   });
 
+  it('a yes that cannot be stored gives way to a no stored later in another tab', () => {
+    const s = memory();
+    const full = make({ ...s, setItem: () => { throw new Error('full'); } });
+    expect(full.choose('granted')).toBe(false);
+    expect(full.yes()).not.toBeNull();
+    make(s).choose('denied');
+    expect(full.answer?.choice).toBe('denied');
+  });
+
   it('blocked storage never throws', () => {
     const blocked = () => { throw new Error('blocked'); };
     const p = make({ getItem: blocked, setItem: blocked, removeItem: blocked });

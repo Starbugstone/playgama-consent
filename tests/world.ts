@@ -13,9 +13,11 @@ export function memory(): KeyValueStore & { data: Map<string, string>; clear(): 
 
 type Listener = (e: { source: unknown; origin: string; data: unknown }) => void;
 
-function listeners(): { set: Set<Listener>; addEventListener(t: string, fn: Listener): void; removeEventListener(t: string, fn: Listener): void } {
+function listeners(): { set: Set<Listener>; storage: Set<() => void>; addEventListener(t: string, fn: Listener): void; removeEventListener(t: string, fn: Listener): void } {
   const set = new Set<Listener>();
-  return { set, addEventListener: (_, fn) => void set.add(fn), removeEventListener: (_, fn) => void set.delete(fn) };
+  const storage = new Set<() => void>();
+  const of = (type: string): Set<unknown> => (type === 'message' ? set : storage);
+  return { set, storage, addEventListener: (type, fn) => void of(type).add(fn), removeEventListener: (type, fn) => void of(type).delete(fn) };
 }
 
 export interface Frame {
@@ -27,14 +29,16 @@ export interface Frame {
 }
 
 /** The game's page. Each frame put on it is recorded, with what the game says to it. */
-export function gamePage(): { frames: Frame[]; mount: (frame: HTMLIFrameElement) => void; listening: () => number } {
+export function gamePage(): { frames: Frame[]; mount: (frame: HTMLIFrameElement) => void; listening: () => number; otherTab: () => void } {
   const on = listeners();
   vi.stubGlobal('window', { ...on, location: { href: `${GAME}/play`, origin: GAME } });
   vi.stubGlobal('document', { createElement: () => ({ setAttribute() {}, contentWindow: {}, remove() {} }) });
   const frames: Frame[] = [];
   return {
     frames,
-    listening: () => on.set.size,
+    listening: () => on.set.size + on.storage.size,
+    /** Another tab has stored something. */
+    otherTab: () => [...on.storage].forEach((fn) => fn()),
     mount: (element) => {
       const frame = element as unknown as { src: string; contentWindow: object; remove(): void };
       const id = new URL(frame.src).hash.slice(1);
@@ -58,7 +62,8 @@ export function gamePage(): { frames: Frame[]; mount: (frame: HTMLIFrameElement)
 }
 
 /** The ad host's page inside the game's. */
-export function hostPage(local = memory()): {
+/** `databases`: IndexedDB on that host, by name; `blocked` ones are open in another tab. */
+export function hostPage(local = memory(), databases = new Map<string, 'free' | 'blocked'>()): {
   local: ReturnType<typeof memory>;
   said: FromHost[];
   cookies: string[];
@@ -73,7 +78,19 @@ export function hostPage(local = memory()): {
       said.push(unwrap<FromHost>(data, 'job')!);
     },
   };
-  vi.stubGlobal('window', { ...on, parent, location: { hash: '#job' }, localStorage: local, sessionStorage: memory() });
+  const indexedDB = {
+    databases: async () => [...databases.keys()].map((name) => ({ name })),
+    deleteDatabase: (name: string) => {
+      const removal = {} as Record<string, () => void>;
+      queueMicrotask(() => {
+        if (databases.get(name) === 'blocked') return removal.onblocked!();
+        databases.delete(name);
+        removal.onsuccess!();
+      });
+      return removal;
+    },
+  };
+  vi.stubGlobal('window', { ...on, parent, location: { hash: '#job' }, localStorage: local, sessionStorage: memory(), indexedDB });
   vi.stubGlobal('document', { get cookie() { return 'left=1'; }, set cookie(v: string) { cookies.push(v); } });
   return {
     local, said, cookies,

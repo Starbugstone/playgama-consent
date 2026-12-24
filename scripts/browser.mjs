@@ -108,6 +108,17 @@ try {
     await press('#break');
     await log('no ad (asking)');
   });
+  await step('a consent window left open in one tab cannot answer for a new yes in another', async () => {
+    await press('#yes');
+    await frame.getByText('Accept').waitFor();
+    const other = await context.newPage();
+    await other.goto(address);
+    await other.evaluate(() => { preference.choose('denied'); preference.choose('granted'); });
+    await log('consent: none'); // the first tab's window closed by itself
+    assert.equal(await frames(), 0);
+    assert.equal(await other.evaluate(async () => (await breaks.request({ signal: new AbortController().signal })) && 'an ad'), null);
+    await other.close();
+  });
   await step('forgetting clears the ad host and nothing of the game', async () => {
     await press('#yes');
     await frame.getByText('Accept').click();

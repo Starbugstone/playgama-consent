@@ -6,8 +6,8 @@ import { hostPage, memory, settle } from './world';
 
 afterEach(() => vi.unstubAllGlobals());
 
-function serve(local = memory()) {
-  const page = hostPage(local);
+function serve(local = memory(), databases?: Parameters<typeof hostPage>[1]) {
+  const page = hostPage(local, databases);
   const platform = {
     state: 'pending' as Consent, starts: 0, onChange: (): void => {},
     start(): void { platform.starts++; },
@@ -133,11 +133,52 @@ describe('the ad host', () => {
     expect.assertions(3);
   });
 
-  it('forgets everything on its own host, and starts nothing for it', async () => {
+  it('a window answered after the player changed their mind in another tab does not count for the new yes', async () => {
     const h = serve();
-    h.local.setItem('anything', '1');
+    h.hear({ type: 'confirm', yes: 'a' });
+    await settle();
+    h.platform.say('asking');
+    h.local.clear(); // the other tab's no, then its new yes
+    h.local.setItem(YES_KEY, 'b');
+    h.local.setItem('platform', 'granted'); // this window's late answer
+    h.platform.say('granted');
+    await settle();
+    expect(h.heard()).toEqual(['hello', 'asking', 'none']);
+    expect(h.local.data.size).toBe(0);
+  });
+
+  it('a no in another tab stops an ad under way', async () => {
+    const h = await ready();
+    h.local.clear();
+    expect(h.source.asked[0]!.wanted()).toBe(false);
+    h.hear({ type: 'show' });
+    expect(h.show).not.toHaveBeenCalled();
+  });
+
+  it('what cannot be cleared is never relied on, nor said to be forgotten', async () => {
+    const full = memory();
+    full.setItem = () => { throw new Error('full'); };
+    for (const page of [() => serve(memory(), new Map([['free', 'free'], ['open', 'blocked']])), () => serve(full)]) {
+      const h = page();
+      h.hear({ type: 'prepare', yes: 'a' });
+      await settle();
+      expect(h.platform.starts).toBe(0);
+      expect(h.heard()).toEqual(['hello', 'none']);
+    }
+    const h = serve(memory(), new Map([['open', 'blocked']]));
     h.hear({ type: 'forget' });
     await settle();
+    expect(h.heard()).toEqual(['hello', 'none']);
+  });
+
+  it('forgets everything on its own host, and starts nothing for it', async () => {
+    const databases = new Map<string, 'free' | 'blocked'>();
+    const h = serve(memory(), databases);
+    h.local.setItem('anything', '1');
+    databases.set('x', 'free');
+    h.hear({ type: 'forget' });
+    await settle();
+    expect(databases.size).toBe(0);
     expect(h.local.data.size).toBe(0);
     expect(h.cookies).toEqual(['left=; Max-Age=0; Path=/']); // no Domain: the parent domain's cookies stay
     expect(h.platform.starts).toBe(0);

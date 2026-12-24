@@ -22,7 +22,8 @@ export interface RequestOptions {
 export interface Breaks {
   /** What the consent platform last said. `asking` after a request that gave nothing: it needs `confirm` first. */
   readonly consent: Consent;
-  /** Lets the consent platform ask the player, or confirm an answer it holds. Settles with its answer; never rejects. */
+  /** Lets the consent platform ask the player, or confirm an answer it holds. Settles with its answer; never rejects. There
+   *  is no time limit while its window is up: abort to end it. */
   confirm(signal?: AbortSignal): Promise<Consent>;
   /** Null when there is no ad, for whatever reason; never rejects. */
   request(options: RequestOptions): Promise<Interstitial | null>;
@@ -35,11 +36,13 @@ export type Purpose = 'consent' | 'break' | 'forget';
 export interface BreakFrameOptions {
   /** The page that runs `serveFrame`, on a host that serves nothing else. */
   readonly url: string;
-  /** The player's yes in force: an id that differs for every yes (`StoredPreference.yes`), or null. Read at every step. */
+  /** The player's yes in force: an id that differs for every yes (`StoredPreference.yes`), or null. Read at every step, and
+   *  whenever another tab stores something. */
   readonly yes: () => string | null;
   /** Puts the frame on the page at its final size. Moving it later would load it again. */
   readonly mount: (frame: HTMLIFrameElement, purpose: Purpose) => void;
-  /** How long to wait for a frame that says nothing, a platform that shows nothing, or a shown ad that never draws. */
+  /** The longest silence: a frame that does not load, a platform that shows nothing, an ad that is asked for and does not
+   *  come, or one that is shown and never draws. */
   readonly patienceMs: number;
 }
 
@@ -58,11 +61,13 @@ export class BreakFrame implements Breaks {
     return new Promise((resolve) => {
       const yes = this.options.yes();
       if (yes === null || signal?.aborted) return resolve('none');
-      const line = this.open('consent', signal, (message) => {
+      const line = this.open('consent', yes, signal, (message) => {
         if (message.type === 'hello') {
           line.wait();
-          if (this.options.yes() === yes) line.say({ type: 'confirm', yes });
-          else line.close();
+          line.say({ type: 'confirm', yes });
+        } else if (message.type === 'none') {
+          this.consent = 'none';
+          line.close();
         } else if (message.type === 'consent') {
           this.consent = message.state;
           if (message.state === 'asking') line.stopWaiting();
@@ -81,24 +86,25 @@ export class BreakFrame implements Breaks {
       const yes = this.options.yes();
       if (yes === null || signal.aborted) return resolve(null);
       let gone: () => void = () => {};
-      /** The same yes must still stand before every step that leads to an ad. */
-      const step = (message: ToHost): void => {
-        if (this.options.yes() === yes) line.say(message);
-        else line.close();
-      };
       let shown: Promise<void> | null = null;
       const show = (): Promise<void> => (shown ??= new Promise((done) => {
         if (line.closed) return done();
         gone = done;
         line.wait();
-        step({ type: 'show' });
+        line.say({ type: 'show' });
       }));
-      const line = this.open('break', signal, (message) => {
+      const line = this.open('break', yes, signal, (message) => {
         if (message.type === 'hello') {
-          step({ type: 'prepare', yes });
-          void Promise.resolve(when).then(() => step({ type: 'request' }), () => line.close());
+          line.say({ type: 'prepare', yes });
+          void Promise.resolve(when).then(() => {
+            line.wait();
+            line.say({ type: 'request' });
+          }, () => line.close());
         } else if (message.type === 'consent') this.consent = message.state;
-        else if (message.type === 'ready') resolve({ show });
+        else if (message.type === 'ready') {
+          line.stopWaiting();
+          resolve({ show });
+        }
         else if (message.type === 'rendered') line.stopWaiting();
         else line.close();
       }, () => {
@@ -112,23 +118,24 @@ export class BreakFrame implements Breaks {
     this.consent = 'none';
     return new Promise((resolve) => {
       let forgotten = false;
-      const line = this.open('forget', undefined, (message) => {
+      const line = this.open('forget', null, undefined, (message) => {
         if (message.type === 'hello') {
           line.wait();
           line.say({ type: 'forget' });
-        } else if (message.type === 'forgotten') {
-          forgotten = true;
+        } else {
+          forgotten = message.type === 'forgotten';
           line.close();
         }
       }, () => resolve(forgotten));
     });
   }
 
-  /** One frame at a time: a new job ends the one before. */
-  private open(purpose: Purpose, signal: AbortSignal | undefined, hear: (message: FromHost) => void, closed: () => void): Line {
+  /** One frame at a time: a new job ends the one before. A job done for a `yes` ends as soon as that yes no longer stands. */
+  private open(purpose: Purpose, yes: string | null, signal: AbortSignal | undefined, hear: (message: FromHost) => void, closed: () => void): Line {
     this.current?.close();
     const { url, mount, patienceMs } = this.options;
-    return (this.current = new Line(url, (frame) => mount(frame, purpose), patienceMs, signal, hear, closed));
+    const stands = (): boolean => yes === null || this.options.yes() === yes;
+    return (this.current = new Line(url, (frame) => mount(frame, purpose), patienceMs, stands, signal, hear, closed));
   }
 }
 
@@ -145,6 +152,8 @@ class Line {
     url: string,
     mount: (frame: HTMLIFrameElement) => void,
     private readonly patienceMs: number,
+    /** False once the player has changed their mind, here or in another tab. */
+    private readonly stands: () => boolean,
     private readonly signal: AbortSignal | undefined,
     private readonly hear: (message: FromHost) => void,
     private readonly onClose: () => void,
@@ -153,6 +162,7 @@ class Line {
     this.origin = address.origin;
     address.hash = this.id;
     window.addEventListener('message', this.listen);
+    window.addEventListener('storage', this.check); // another tab
     signal?.addEventListener('abort', this.close);
     this.frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
     this.frame.referrerPolicy = 'origin';
@@ -166,6 +176,7 @@ class Line {
   }
 
   say(message: ToHost): void {
+    this.check();
     if (!this.closed) this.frame.contentWindow?.postMessage(wrap(this.id, message), this.origin);
   }
 
@@ -184,9 +195,14 @@ class Line {
     this.closed = true;
     clearTimeout(this.timer);
     window.removeEventListener('message', this.listen);
+    window.removeEventListener('storage', this.check);
     this.signal?.removeEventListener('abort', this.close);
     this.frame.remove();
     this.onClose();
+  };
+
+  private readonly check = (): void => {
+    if (!this.stands()) this.close();
   };
 
   private readonly listen = (e: MessageEvent<unknown>): void => {
@@ -194,6 +210,8 @@ class Line {
     const message = unwrap<FromHost>(e.data, this.id);
     // one hello, first: a frame that loads again part-way has lost its job
     if (!message || (message.type === 'hello') === this.greeted) return;
+    this.check();
+    if (this.closed) return;
     if (message.type === 'hello') {
       this.greeted = true;
       this.stopWaiting();

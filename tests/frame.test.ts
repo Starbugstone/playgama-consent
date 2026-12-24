@@ -141,6 +141,31 @@ describe('the frame', () => {
     expect(said(1)).not.toContain('show');
   });
 
+  it('a no in another tab ends the job at once: while preparing, while an ad waits, and with one on screen', async () => {
+    const preparing = request();
+    preparing.frame.hear({ type: 'hello' });
+    yes = 'b';
+    page.otherTab();
+    await settle();
+    expect(preparing.result.ad).toBeNull();
+    for (const moment of ['waiting', 'on screen']) {
+      yes = 'a';
+      const r = await readyAd();
+      if (moment === 'on screen') {
+        r.show();
+        r.frame.hear({ type: 'rendered' });
+      }
+      page.otherTab(); // something else was stored
+      expect(r.frame.removed).toBe(false);
+      yes = null;
+      page.otherTab();
+      await settle();
+      expect(r.frame.removed).toBe(true);
+      if (moment === 'on screen') expect(r.shown).toHaveBeenCalledOnce();
+    }
+    expect(page.listening()).toBe(0);
+  });
+
   it('no fill is no ad', async () => {
     const r = request();
     r.frame.hear({ type: 'hello' });
@@ -155,9 +180,19 @@ describe('the frame', () => {
     await vi.advanceTimersByTimeAsync(PATIENCE);
     expect(silent.result.ad).toBeNull();
 
-    const r = await readyAd();
-    r.show();
+    const quiet = request();
+    quiet.frame.hear({ type: 'hello' });
+    await settle();
+    quiet.frame.hear({ type: 'consent', state: 'granted' });
     await vi.advanceTimersByTimeAsync(PATIENCE);
+    expect(quiet.result.ad).toBeNull();
+
+    const r = await readyAd();
+    await vi.advanceTimersByTimeAsync(PATIENCE * 2); // the game may take its time
+    r.show();
+    await vi.advanceTimersByTimeAsync(PATIENCE - 1);
+    expect(r.shown).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     expect(r.shown).toHaveBeenCalledOnce();
   });
 
@@ -199,6 +234,10 @@ describe('asking for consent', () => {
     const quiet = await confirm();
     await vi.advanceTimersByTimeAsync(PATIENCE);
     expect(quiet.result.consent).toBe('none');
+    const failed = await confirm();
+    failed.frame.hear({ type: 'none' });
+    await settle();
+    expect(failed.result.consent).toBe('none');
     const after = await confirm();
     after.frame.hear({ type: 'consent', state: 'asking' });
     after.frame.hear({ type: 'consent', state: 'pending' });
@@ -238,6 +277,10 @@ describe('forgetting', () => {
     page.frames[0]!.hear({ type: 'forgotten' });
     expect(await done).toBe(true);
     expect(said()).toEqual(['forget']);
+    const failed = breaks.forget();
+    page.frames[1]!.hear({ type: 'hello' });
+    page.frames[1]!.hear({ type: 'none' });
+    expect(await failed).toBe(false);
     const silent = breaks.forget();
     await vi.advanceTimersByTimeAsync(PATIENCE);
     expect(await silent).toBe(false);

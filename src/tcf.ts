@@ -22,16 +22,14 @@ export const PURPOSES: readonly number[] = [1, 2, 7];
 /** A string not renewed for this long is too old to rely on. Platforms normally ask again much sooner. */
 export const STRING_LASTS_MS = 396 * 24 * 60 * 60 * 1000;
 
-/** Strings carry whole days, so one made today can look a little ahead of a clock in another time zone. */
-const AHEAD_MS = 24 * 60 * 60 * 1000;
-
 /** `none` when the data is not something to rely on: that is no yes, and not the player's no either. Every player is
  *  asked, wherever they are, so a platform that says GDPR does not apply is set up wrong. */
 export function answerIn(tc: TcData, now: number): 'granted' | 'refused' | 'none' {
   if (tc.gdprApplies !== true || tc.isServiceSpecific !== true || tc.cmpStatus !== 'loaded') return 'none';
   const string = readTcString(tc.tcString);
   if (!string || !string.serviceSpecific) return 'none';
-  if (now - string.updated > STRING_LASTS_MS || string.updated - now > AHEAD_MS) return 'none';
+  const age = now - string.updated;
+  if (age < 0 || age >= STRING_LASTS_MS) return 'none';
   return PURPOSES.every((p) => string.purposes.has(p) && tc.purpose?.consents?.[p] === true) ? 'granted' : 'refused';
 }
 
@@ -57,12 +55,18 @@ export interface TcfPlatformOptions {
 }
 
 export class TcfPlatform implements ConsentPlatform {
-  state: Consent = 'pending';
+  private said: Consent = 'pending';
+  /** When the string behind a yes grows too old: that can happen while the page is open. */
+  private until = 0;
   onChange: () => void = () => {};
   /** Counts what the platform said, so a slow answer about Playgama never outlives a newer one. */
   private heard = 0;
 
   constructor(private readonly options: TcfPlatformOptions) {}
+
+  get state(): Consent {
+    return this.said === 'granted' && this.now() >= this.until ? 'none' : this.said;
+  }
 
   start(): void {
     try {
@@ -83,10 +87,11 @@ export class TcfPlatform implements ConsentPlatform {
       // the first call may come while the platform still loads. After that, no status is no answer.
       return this.become(tc.cmpStatus === 'loading' || tc.cmpStatus === 'stub' ? 'pending' : 'none');
     }
-    const answer = answerIn(tc, (this.options.now ?? Date.now)());
+    const answer = answerIn(tc, this.now());
     if (answer !== 'granted') return this.become(answer);
     // not granted until Playgama's own answer is in, and never on the strength of an earlier one
     this.become('pending');
+    this.until = readTcString(tc.tcString)!.updated + STRING_LASTS_MS;
     void this.askAboutPlaygama().then((yes) => {
       if (turn === this.heard) this.become(yes === true ? 'granted' : yes === false ? 'refused' : 'none');
     });
@@ -100,8 +105,12 @@ export class TcfPlatform implements ConsentPlatform {
     }
   }
 
+  private now(): number {
+    return (this.options.now ?? Date.now)();
+  }
+
   private become(state: Consent): void {
-    this.state = state;
+    this.said = state;
     this.onChange();
   }
 }

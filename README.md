@@ -60,16 +60,21 @@ Good to know:
 - `yes` returns an id that differs for every yes. The ad host clears itself before it serves a different id. A no followed
   by a new yes is therefore always asked in full, even from another tab or after a failed `forget`.
 - `request({ signal, when })` checks consent and loads the SDK first, and asks for the ad once `when` resolves.
+- `patienceMs` is the longest silence: a frame that does not load, a platform that shows nothing, an ad that is asked for and
+  does not come, or one that is shown and never draws.
+- A no in another tab ends the job here at once, an ad on screen included, as long as the choice is in `localStorage`.
 - `mount` gets `'consent'`, `'break'` or `'forget'`. The frame needs to be on screen and at its final size from the start.
   Moving it in the page loads it again.
-- Once an ad is on screen there is no time limit. Draw your own way out next to the frame, in case an ad never closes.
+- There is no time limit once the platform's window or an ad is on screen. Draw your own way out next to the frame, and
+  abort the signal when it is pressed.
 - If your game sends a Content-Security-Policy, add the ad host to `frame-src`.
 - A game with its own store of choices can pass any `yes` function that returns a new id for every new yes.
 
 ## On the ad host
 
 One host per game and stage, such as `breaks.my-game.example`. It serves this page and `ads.txt`, and nothing else: no
-login, no save, no other content. `forget` clears everything stored there.
+login, no save, no other content. `forget` clears its local and session storage, its IndexedDB databases, and its own
+cookies at the root path. If any of that fails, or the browser blocks storage there, the host gives no ad.
 
 ```ts
 import { PlaygamaSource, TcfPlatform, serveFrame } from 'playgama-consent/host';
@@ -86,7 +91,7 @@ serveFrame({
 
 - **`playgama` is required.** Playgama is not on the IAB vendor list (version 190, 2026-12-17), so a consent string can't
   name it. The answer takes your platform's own call for vendors that you add.
-- **What counts as a yes:** GDPR marked as applying, consent for this site only, a valid string less than 13 months old,
+- **What counts as a yes:** GDPR marked as applying, consent for this site only, a complete consent string less than 396 days old,
   and purposes 1, 2 and 7 (store and read data on the device, choose ads with limited data, measure ads) in both the string
   and the platform's data. Set the platform to ask every visitor.
 - **The server** must let only the game frame the page: `Content-Security-Policy: frame-ancestors https://my-game.example`.

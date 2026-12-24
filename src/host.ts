@@ -24,7 +24,9 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
   const id = window.location.hash.slice(1);
   if (window.parent === window || !id) return;
   const say = (message: FromHost): void => window.parent.postMessage(wrap(id, message), gameOrigin);
-  const allowed = (): boolean => platform.state === 'granted';
+  /** The player's yes that this frame works for. */
+  let yes = '';
+  const allowed = (): boolean => platform.state === 'granted' && owner() === yes;
   let job: 'confirm' | 'prepare' | null = null;
   let requested = false;
   let asked = false;
@@ -54,11 +56,18 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
     const message = unwrap<ToHost>(e.data, id);
     if (!message) return;
     if (message.type === 'forget') {
-      void wipe().then(() => say({ type: 'forgotten' }));
+      void wipe().then((done) => say({ type: done ? 'forgotten' : 'none' }));
     } else if ((message.type === 'confirm' || message.type === 'prepare') && !job) {
       job = message.type;
-      void belongTo(message.yes).then(() => {
+      yes = message.yes;
+      void belongTo(yes).then((done) => {
+        if (!done) return say({ type: 'none' });
         platform.onChange = () => {
+          if (owner() !== yes) {
+            // the player has changed their mind in another tab: what was just answered here must not count for the new yes
+            void wipe();
+            return say({ type: 'none' });
+          }
           say({ type: 'consent', state: platform.state });
           proceed();
         };
@@ -81,41 +90,45 @@ export function serveFrame({ gameOrigin, platform, source }: HostOptions): void 
   say({ type: 'hello' });
 }
 
+const owner = (): string | null => {
+  try {
+    return window.localStorage.getItem(YES_KEY);
+  } catch {
+    return null;
+  }
+};
+
 /** An answer given for another yes never counts: the player has said no in between, or was asked afresh. This holds even
- *  if the clearing after that no never reached this host. */
-async function belongTo(yes: string): Promise<void> {
-  let kept: string | null = null;
-  quietly(() => (kept = window.localStorage.getItem(YES_KEY)));
-  if (kept === yes) return;
-  await wipe();
-  quietly(() => window.localStorage.setItem(YES_KEY, yes));
+ *  if the clearing after that no never reached this host. False when it can't be made sure of. */
+async function belongTo(yes: string): Promise<boolean> {
+  if (owner() === yes) return true;
+  if (!(await wipe())) return false;
+  try {
+    window.localStorage.setItem(YES_KEY, yes);
+  } catch {
+    return false;
+  }
+  return owner() === yes;
 }
 
-/** Everything on this host. Without a Domain attribute a cookie is removed here only, never from the parent domain. */
-async function wipe(): Promise<void> {
-  quietly(() => window.localStorage.clear());
-  quietly(() => window.sessionStorage.clear());
-  quietly(() => {
+/** Local and session storage, IndexedDB, and the cookies set for this host at the root path. Without a Domain attribute a
+ *  cookie is removed here only, never from the parent domain. False when any of it may be left. */
+async function wipe(): Promise<boolean> {
+  try {
+    window.localStorage.clear();
+    window.sessionStorage.clear();
     for (const pair of document.cookie.split(';')) {
       const name = pair.split('=')[0]!.trim();
       if (name) document.cookie = `${name}=; Max-Age=0; Path=/`;
     }
-  });
-  try {
     const names = (await window.indexedDB.databases()).flatMap(({ name }) => name ?? []);
-    await Promise.all(names.map((name) => new Promise<void>((resolve) => {
+    const removed = await Promise.all(names.map((name) => new Promise<boolean>((resolve) => {
       const removal = window.indexedDB.deleteDatabase(name);
-      removal.onsuccess = removal.onerror = removal.onblocked = () => resolve();
+      removal.onsuccess = () => resolve(true);
+      removal.onerror = removal.onblocked = () => resolve(false); // another tab still has it open
     })));
+    return removed.every(Boolean);
   } catch {
-    /* blocked, or too old to list them */
-  }
-}
-
-function quietly(work: () => void): void {
-  try {
-    work();
-  } catch {
-    /* blocked storage holds nothing */
+    return false;
   }
 }

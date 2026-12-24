@@ -6,11 +6,11 @@ import { settle } from './world';
 /** The example in the IAB's own description of the format. */
 const IAB_EXAMPLE = 'CQSbk4AQSbk4ANwAAAENAwCgAAAAAAAAAAYgACPAAAAA.IDKQA4AAgAKAGQAygAAA.YAAAAAAAAAAA';
 const NOW = Date.UTC(2026, 11, 24);
-const DAY = 24 * 60 * 60 * 1000;
 
-/** A core string for these tests only, with nothing in it but the fields read here. */
-function core({ version = 2, updated = NOW, specific = true, purposes = [1, 2, 7] } = {}): string {
-  const bits = Array<number>(216).fill(0);
+/** A complete core string for these tests only, naming no vendor and no platform. `tail`: the bits after the fixed part. */
+function core({ version = 2, updated = NOW, specific = true, purposes = [1, 2, 7], tail = '0'.repeat(17 + 17 + 12) } = {}): string {
+  const bits = [...Array<number>(213).fill(0), ...tail].map(Number);
+  while (bits.length % 6) bits.push(0);
   const put = (from: number, length: number, n: number): void => {
     for (let i = 0; i < length; i++) bits[from + i] = Math.floor(n / 2 ** (length - 1 - i)) % 2;
   };
@@ -19,7 +19,7 @@ function core({ version = 2, updated = NOW, specific = true, purposes = [1, 2, 7
   put(138, 1, Number(specific));
   for (const p of purposes) put(151 + p, 1, 1);
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-  return Array.from({ length: 36 }, (_, i) => alphabet[parseInt(bits.slice(i * 6, i * 6 + 6).join(''), 2)]).join('');
+  return Array.from({ length: bits.length / 6 }, (_, i) => alphabet[parseInt(bits.slice(i * 6, i * 6 + 6).join(''), 2)]).join('');
 }
 
 const said = (more: TcData = {}, string: Parameters<typeof core>[0] = {}): TcData => ({
@@ -38,7 +38,22 @@ describe('the TC string', () => {
     expect(readTcString(core({ purposes: [1, 24] }))).toEqual({ updated: NOW, serviceSpecific: true, purposes: new Set([1, 24]) });
   });
 
-  it.each([undefined, null, 7, {}, '', 'preview', core().slice(0, 20), `${core()} `, `${core()}.`, core({ version: 1 }), core({ version: 3 })])('nothing else is one: %s', (value) => {
+  const bin = (n: number, length: number) => n.toString(2).padStart(length, '0');
+  const range = `${bin(900, 16)}1${bin(2, 12)}0${bin(7, 16)}1${bin(800, 16)}${bin(900, 16)}`;
+  const none = '0'.repeat(17);
+
+  it.each([
+    ['vendors by bit', `${bin(10, 16)}0${'1'.repeat(10)}${none}${bin(0, 12)}`],
+    ['vendors by range', `${range}${range}${bin(0, 12)}`],
+    ["publisher's restrictions", `${none}${none}${bin(1, 12)}${bin(3, 6)}01${bin(1, 12)}1${bin(7, 16)}${bin(9, 16)}`],
+  ])('walks a string with %s, and refuses it cut short or drawn out', (_, tail) => {
+    expect(readTcString(core({ tail }))).not.toBeNull();
+    expect(readTcString(core({ tail: tail.slice(0, -7) }))).toBeNull();
+    expect(readTcString(core({ tail: `${tail}${'0'.repeat(30)}` }))).toBeNull();
+    expect(readTcString(core({ tail: `${tail}000001` }))).toBeNull();
+  });
+
+  it.each([undefined, null, 7, {}, '', 'preview', core().slice(0, 20), `${core()} `, `${core()}.`, `${core()}.A`, `${core()}.IA`, core({ tail: '' }), core({ version: 1 }), core({ version: 3 })])('nothing else is one: %s', (value) => {
     expect(readTcString(value)).toBeNull();
   });
 });
@@ -63,8 +78,8 @@ describe('what the platform says', () => {
     ['consent given for other sites', said({ isServiceSpecific: false })],
     ['a string for other sites', said({}, { specific: false })],
     ['a broken platform', said({ cmpStatus: 'error' })],
-    ['a string too old', said({}, { updated: NOW - STRING_LASTS_MS - DAY })],
-    ['a string from the future', said({}, { updated: NOW + 2 * DAY })],
+    ['a string too old', said({}, { updated: NOW - STRING_LASTS_MS })],
+    ['a string from the future', said({}, { updated: NOW + 60 * 60 * 1000 })],
   ])('is no answer with %s', (_, data) => {
     expect(answerIn(data, NOW)).toBe('none');
   });
@@ -77,14 +92,14 @@ describe('what the platform says', () => {
 describe('the platform', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  function start(playgama: (api: TcfApi) => Promise<boolean | null> = async () => true, api?: unknown) {
+  function start(playgama: (api: TcfApi) => Promise<boolean | null> = async () => true, api?: unknown, now = () => NOW) {
     const page: { __tcfapi?: unknown } = {};
     vi.stubGlobal('window', page);
     let hear: (data: TcData | null, success: boolean) => void = () => {};
     const states: string[] = [];
     const platform = new TcfPlatform({
       snippet: () => { page.__tcfapi = api ?? ((command: string, _: number, fn: typeof hear) => { if (command === 'addEventListener') hear = fn; }); },
-      playgama, now: () => NOW,
+      playgama, now,
     });
     platform.onChange = () => states.push(platform.state);
     platform.start();
@@ -141,6 +156,17 @@ describe('the platform', () => {
       await settle();
       expect(p.platform.state).toBe('none');
     }
+  });
+
+  it('a yes ends when its string grows too old', async () => {
+    let now = NOW;
+    const p = start(undefined, undefined, () => now);
+    p.hear(said());
+    await settle();
+    now += STRING_LASTS_MS - 1;
+    expect(p.platform.state).toBe('granted');
+    now += 1;
+    expect(p.platform.state).toBe('none');
   });
 
   it('a missing or broken platform is no answer', () => {
