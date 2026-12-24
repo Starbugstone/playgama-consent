@@ -313,6 +313,29 @@ describe('the ad host', () => {
     expect(h.source.asked[0]!.wanted()).toBe(false);
   });
 
+  it('a refusal counts although the storage would not let go of the grant', async () => {
+    const h = await ready();
+    h.local.removeItem = () => {};
+    const other = serve(h.local);
+    other.hear({ type: 'prepare', yes: 'a' });
+    await settle();
+    other.platform.say('granted');
+    other.platform.say('refused');
+    expect(h.local.getItem(GRANTED_KEY)).toBe('a');
+    expect(h.source.asked[0]!.wanted()).toBe(false);
+    const later = serve(h.local);
+    later.hear({ type: 'prepare', yes: 'a' });
+    await settle();
+    later.platform.say('granted');
+    later.load();
+    expect(later.source.prepared).toBe(0);
+    const again = serve(h.local); // nor does an answer in the window count while the old no is stuck
+    again.hear({ type: 'confirm', yes: 'a' });
+    await settle();
+    again.platform.say('granted', true);
+    expect(again.heard()).toEqual(['hello', 'none']);
+  });
+
   it('a refusal for an older yes leaves the grant for a newer one alone', async () => {
     const h = serve(agreed());
     h.hear({ type: 'prepare', yes: 'a' });

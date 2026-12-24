@@ -217,6 +217,29 @@ try {
     for (let i = 0; i < 2; i++) await page.locator('#pretend-consent').getByText('Accept').click();
     assert.deepEqual(await run, ['none', 'granted', [null, 'none'], [0, 'none'], false, true]);
   });
+  await step('the in-page stand-ins go when another tab says no, like the frame', async () => {
+    const run = page.evaluate(async () => {
+      const { PretendBreaks } = await import('/dist/pretend.js');
+      let yes = 'a';
+      const breaks = new PretendBreaks({
+        yes: () => yes, storage: localStorage, key: 'pretend', outcome: 'fill',
+        words: { consent: 'Pretend consent', refuse: 'Refuse', accept: 'Accept', break: 'Pretend ad', close: 'Close' },
+      });
+      const signal = new AbortController().signal;
+      const asked = breaks.confirm();
+      setTimeout(() => { yes = null; }, 50);
+      const answer = await asked;
+      yes = 'b';
+      localStorage.setItem('pretend', 'b granted');
+      const ad = await breaks.request({ signal });
+      const shown = ad.show();
+      const up = document.querySelectorAll('#pretend-break').length;
+      localStorage.removeItem('pretend');
+      await shown;
+      return [answer, up, breaks.consent, document.querySelectorAll('dialog').length];
+    });
+    assert.deepEqual(await run, ['none', 1, 'none', 0]);
+  });
   await step('the in-page stand-ins ask, show and forget', async () => {
     const run = page.evaluate(async () => {
       const { PretendBreaks } = await import('/dist/pretend.js');
@@ -385,13 +408,21 @@ try {
     await t.press('#yes');
     await t.answer('Accept all');
     await t.log('consent: granted');
+    const record = await held((key) => localStorage.getItem(key), KEY);
     const changed = await tab('&notice=2');
     await changed.press('#break');
     await changed.log('no ad (asking)');
-    await held((key) => localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), at: Date.now() - 181 * 24 * 60 * 60 * 1000 })), KEY);
+    const { at, until, ...rest } = JSON.parse(record);
+    const age = (days) => held(([key, text]) => localStorage.setItem(key, text), [KEY, JSON.stringify({ ...JSON.parse(record), at: at - days * 24 * 60 * 60 * 1000, until: until - days * 24 * 60 * 60 * 1000 })]);
+    assert.equal(rest.choice, 'granted');
+    await age(181);
     await t.press('#break');
     await t.log('no ad (asking)');
     assert.deepEqual(source, []);
+    await age(179); // so that it was the age, and nothing else
+    await t.press('#break');
+    await t.inside.getByText('Close').click();
+    await t.log('back in the game');
   });
   own('our window: a newer answer in another tab ends an older one that is under way', async ({ tab }) => {
     const t = await tab();

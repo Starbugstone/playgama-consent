@@ -32,6 +32,9 @@ interface Kept extends Answer {
 export class StoredPreference {
   /** An answer that could not be stored: it lasts until the page closes. */
   private unstored: Kept | null = null;
+  /** This page has known of something left on the ad host, and it has not been cleared since. A storage that can no longer be
+   *  read does not undo that. */
+  private remains = false;
 
   constructor(private readonly options: PreferenceOptions) {}
 
@@ -51,19 +54,22 @@ export class StoredPreference {
 
   /** The ad host may still hold something from an earlier yes: call `BreakFrame.forget`, then `cleared`. */
   get leftovers(): boolean {
-    return this.kept()?.leftovers === true && this.yes() === null;
+    return this.yes() === null && this.remains; // in this order: the first one looks
   }
 
   cleared(): void {
+    if (!this.leftovers) return;
     const kept = this.kept();
-    if (kept && this.leftovers) this.keep({ ...kept, leftovers: false });
+    if (kept) this.keep({ ...kept, leftovers: false });
+    this.remains = false;
   }
 
   /** False when the answer could not be stored, also if the browser said nothing of it. It still counts until the page
    *  closes, and an older one is removed. */
   choose(choice: Choice): boolean {
-    const leftovers = choice === 'granted' || this.kept()?.leftovers === true;
-    return this.keep({ choice, at: this.now(), id: newId(), notice: this.options.notice, leftovers });
+    this.kept();
+    this.remains ||= choice === 'granted';
+    return this.keep({ choice, at: this.now(), id: newId(), notice: this.options.notice, leftovers: this.remains });
   }
 
   private now(): number {
@@ -84,8 +90,8 @@ export class StoredPreference {
     } catch {
       /* full or blocked */
     }
-    // an older yes must not come back after a refusal; the same answer, with an older note about leftovers, may stay
-    if (this.stored()?.id !== kept.id) {
+    // an older yes must not come back after a refusal; an older refusal may stay for a newer one
+    if (kept.choice === 'granted' || this.stored()?.choice !== 'denied') {
       try {
         storage.removeItem(key);
       } catch {
@@ -99,9 +105,12 @@ export class StoredPreference {
     const { unstored } = this;
     if (unstored?.choice === 'denied') return unstored;
     const stored = this.stored();
-    // an unstored yes gives way for good to anything stored since, such as a no from another tab
-    if (stored) this.unstored = null;
-    return stored ?? unstored;
+    // a yes of this page gives way for good to any no, and to a newer yes. An older yes that the storage would not let go of
+    // is neither.
+    if (unstored && (!stored || (stored.choice === 'granted' && stored.at <= unstored.at))) return unstored;
+    this.unstored = null;
+    this.remains ||= stored?.leftovers === true;
+    return stored;
   }
 
   private stored(): Kept | null {

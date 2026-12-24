@@ -29,7 +29,7 @@ export class PretendBreaks implements Breaks {
     const kept = this.kept(mine);
     if (kept !== 'asking') return (this.consent = kept);
     this.consent = 'asking';
-    const answer = await card('pretend-consent', words.consent, [[words.refuse, 'refused'], [words.accept, 'granted']], signal);
+    const answer = await card('pretend-consent', words.consent, [[words.refuse, 'refused'], [words.accept, 'granted']], signal, () => yes() === mine);
     if (answer === null || yes() !== mine) return (this.consent = 'none');
     this.store((storage, key) => storage.setItem(key, `${mine} ${answer}`));
     // as on a real host, a yes counts only once it can be read back
@@ -58,7 +58,7 @@ export class PretendBreaks implements Breaks {
     if (!stands() || outcome === 'none') return null;
     return {
       show: async () => {
-        if (!signal.aborted && stands()) await card('pretend-break', words.break, [[words.close, 'closed']], signal);
+        if (!signal.aborted && stands()) await card('pretend-break', words.break, [[words.close, 'closed']], signal, stands);
       },
     };
   }
@@ -142,8 +142,9 @@ export class ScriptedBreaks implements Breaks {
   }
 }
 
-/** A native modal dialog, so it opens above a game's own dialogs. Null when closed without a choice. */
-function card(id: string, title: string, buttons: ReadonlyArray<readonly [label: string, value: string]>, signal?: AbortSignal): Promise<string | null> {
+/** A native modal dialog, so it opens above a game's own dialogs. Null when closed without a choice. Like the frame, it goes
+ *  once the yes behind it no longer stands. */
+function card(id: string, title: string, buttons: ReadonlyArray<readonly [label: string, value: string]>, signal: AbortSignal | undefined, stands: () => boolean): Promise<string | null> {
   const dialog = document.createElement('dialog');
   dialog.id = id;
   dialog.setAttribute('aria-label', title);
@@ -166,7 +167,9 @@ function card(id: string, title: string, buttons: ReadonlyArray<readonly [label:
     }
     const close = (): void => dialog.close();
     signal?.addEventListener('abort', close);
+    const watch = setInterval(() => { if (!stands()) close(); }, 500);
     dialog.addEventListener('close', () => {
+      clearInterval(watch);
       signal?.removeEventListener('abort', close);
       dialog.remove();
       resolve(chosen);

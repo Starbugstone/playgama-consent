@@ -50,7 +50,8 @@ const breaks = new BreakFrame({
 ```
 
 1. **The player answers your question.** Call `preference.choose('granted')` or `choose('denied')`. `false` means
-   that the browser didn't keep the answer: it counts until the page closes, and an older yes is removed.
+   that the browser didn't keep the answer. It then counts until the page closes, and the package tries to remove an older
+   yes.
 2. **After a yes**, `await breaks.confirm()`. The platform's window opens in the frame if it has to ask. When it returns
    `'refused'`, record that as a no in your game too.
 3. **At a break**, `const ad = await breaks.request({ signal })`, then `await ad?.show()`. `null` means no ad, whatever the
@@ -68,6 +69,9 @@ Good to know:
   second, so a yes or a consent that reaches its end takes the ad off the screen.
 - A job that has lost its permission is over for good. Only a platform that checks its answer again (`pending`) is waited for,
   five seconds at most. An ad that should appear just then doesn't.
+- A browser that neither writes nor removes can't keep a no for the next visit. The page still honours it, and `leftovers`
+  stays true until `forget` has cleared the ad host. If that worked, an old yes that comes back is asked in full again before
+  any ad.
 - `request({ signal, when })` checks consent and loads the SDK first, and asks for the ad once `when` resolves.
 - `patienceMs` is the longest silence: a frame that does not load, an `eligible` rule or a platform that says nothing, an ad that
   is asked for and does not come, or one that is shown and never draws. Once consent is confirmed, `when` may take as long as

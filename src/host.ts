@@ -65,7 +65,9 @@ export function serveFrame({ gameOrigin, eligible, platform, source }: HostOptio
   let sent = false;
   let show: (() => void) | null = null;
   let watch: ReturnType<typeof setInterval> | undefined;
-  const allowed = (): boolean => started && !over && platform.state === 'granted' && heldFor(GRANTED_KEY) === yes;
+  /** A refusal wins, should the storage not let go of an older grant. */
+  const allowed = (): boolean =>
+    started && !over && platform.state === 'granted' && heldFor(GRANTED_KEY) === yes && heldFor(REFUSED_KEY) !== yes;
   const cleared = (): boolean => allowed() && loaded === grant;
 
   const end = (): void => {

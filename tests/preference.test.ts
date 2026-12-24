@@ -161,4 +161,67 @@ describe('storage that fails', () => {
     expect(make(s).answer?.choice).toBe('denied');
     expect(make(s).leftovers, 'cleared once more, to be sure').toBe(true);
   });
+
+  it('a page that knew of a yes still has the ad host cleared when storage can no longer be read', () => {
+    const { s, p } = agreed();
+    const reader = make(s); // another page that has only seen it
+    reader.yes();
+    s.fault = 'blocked';
+    for (const page of [p, reader]) {
+      page.choose('denied');
+      expect([page.yes(), page.leftovers]).toEqual([null, true]);
+      page.cleared();
+      expect(page.leftovers).toBe(false);
+    }
+    const stranger = make(s); // never knew of one: the ad host is not contacted for it
+    stranger.choose('denied');
+    expect(stranger.leftovers).toBe(false);
+  });
+
+  it('a new yes on the same page never takes the id of the one refused before, however stuck the storage', () => {
+    for (const blockedMeanwhile of [false, true]) {
+      let now = 1e12;
+      const s = new FakeStorage();
+      const p = make(s, { now: () => now });
+      p.choose('granted');
+      const before = p.yes();
+      now += 1000;
+      const { getItem } = s;
+      s.setItem = s.removeItem = () => { throw new Error('read-only'); };
+      if (blockedMeanwhile) s.getItem = () => { throw new Error('blocked'); };
+      p.choose('denied');
+      s.getItem = getItem;
+      now += 1000;
+      expect(p.choose('granted')).toBe(false);
+      expect(p.yes()).not.toBeNull();
+      expect(p.yes()).not.toBe(before);
+    }
+  });
+
+  it('a page-only yes gives way to a newer answer of another tab', () => {
+    let now = 1e12;
+    const s = new FakeStorage();
+    const p = make(s, { now: () => now });
+    s.fault = 'dropping';
+    p.choose('granted');
+    const own = p.yes();
+    s.fault = null;
+    now += 1;
+    const other = make(s, { now: () => now });
+    other.choose('granted');
+    expect(own).not.toBeNull();
+    expect(p.yes()).toBe(other.yes());
+    other.choose('denied');
+    expect(p.yes()).toBeNull();
+    expect(p.leftovers).toBe(true);
+  });
+
+  it.each(['full', 'dropping'] as const)('a second refusal that is not kept leaves the first one in place: %s', (fault) => {
+    const { s, p } = agreed();
+    p.choose('denied');
+    s.fault = fault;
+    expect(p.choose('denied')).toBe(false);
+    s.fault = null;
+    expect(make(s).answer?.choice).toBe('denied');
+  });
 });
